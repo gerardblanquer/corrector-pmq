@@ -39,11 +39,11 @@ async function scan(bytes){
  const map=(x,y)=>{let u=(x-100)/568,v=(y-106)/834;return [a[0]*(1-u)*(1-v)+b[0]*u*(1-v)+e[0]*(1-u)*v+f[0]*u*v,a[1]*(1-u)*(1-v)+b[1]*u*(1-v)+e[1]*(1-u)*v+f[1]*u*v];};
  const answers=[],positions=[];
  for(let i=0;i<50;i++){let [x,y]=points(i),scores=[];
- for(let j=0;j<4;j++){let [cx,cy]=map(x+j*22,y),n=0,total=0;
- for(let u=-5;u<=5;u++)for(let v=-5;v<=5;v++)if(u*u+v*v<=25){total++;if(dark(cx+u*sx,cy+v*sy))n++;}
- scores.push(n/total);}
- let hits=scores.map((s,j)=>s>=.65?j:-1).filter(j=>j>=0);
- answers.push(hits.length===1&&scores.every((s,j)=>j===hits[0]||s<.32)?'ABCD'[hits[0]]:scores.every(s=>s<.32)?'-':'?');
+ for(let j=0;j<4;j++){let [cx,cy]=map(x+j*22,y),best=0;
+ for(const dx of [-2,0,2])for(const dy of [-4,-2,0,2,4]){let n=0,total=0;for(let u=-4;u<=4;u++)for(let v=-4;v<=4;v++)if(u*u+v*v<=16){total++;if(dark(cx+(u+dx)*sx,cy+(v+dy)*sy))n++;}best=Math.max(best,n/total);}
+ scores.push(best);}
+ let hits=scores.map((s,j)=>s>=.72?j:-1).filter(j=>j>=0);
+ answers.push(hits.length===1&&scores.every((s,j)=>j===hits[0]||s<.45)?'ABCD'[hits[0]]:scores.every(s=>s<.45)?'-':'?');
  let p=map(x+91,y);positions.push([p[0]/w,p[1]/h]);}
  return {answers,positions,rotation:page.rotate};
  }finally{await doc.destroy();}
