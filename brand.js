@@ -1,12 +1,12 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id);
-const pages=['pgHome','builder','correctionPanel','subscriptionPanel','settingsPanel','helpPanel'];
+const pages=['pgHome','builder','correctionPanel','subscriptionPanel','settingsPanel','helpPanel','adminPanel'];
 const nav={builder:'createTab',correctionPanel:'correctTab'};
 const menu=$('userMenu'),toggle=$('userMenuButton');
 function closeMenu(returnFocus=false){menu.hidden=true;toggle.setAttribute('aria-expanded','false');if(returnFocus)toggle.focus();}
-function page(id){for(const x of pages)$(x).hidden=x!==id;for(const [x,button] of Object.entries(nav)){if(id===x)$(button).setAttribute('aria-current','page');else $(button).removeAttribute('aria-current');}closeMenu();window.scrollTo({top:0,behavior:'auto'});}
-const links={homeTab:'pgHome',createTab:'builder',correctTab:'correctionPanel',subTab:'subscriptionPanel',settingsTab:'settingsPanel',helpTab:'helpPanel'};
-for(const [id,target] of Object.entries(links))$(id).onclick=()=>page(target);
+function page(id){if(id==='adminPanel'&&$('adminTab').hidden)return;for(const x of pages)$(x).hidden=x!==id;for(const [x,button] of Object.entries(nav)){if(id===x)$(button).setAttribute('aria-current','page');else $(button).removeAttribute('aria-current');}closeMenu();window.scrollTo({top:0,behavior:'auto'});}
+const links={homeTab:'pgHome',createTab:'builder',correctTab:'correctionPanel',subTab:'subscriptionPanel',settingsTab:'settingsPanel',helpTab:'helpPanel',adminTab:'adminPanel'};
+for(const [id,target] of Object.entries(links))$(id).onclick=()=>{page(target);if(target==='adminPanel')window.dispatchEvent(new Event('pg:admin-open'));};
 toggle.onclick=()=>{const open=menu.hidden;menu.hidden=!open;toggle.setAttribute('aria-expanded',String(open));if(open)menu.querySelector('button').focus();};
 document.addEventListener('pointerdown',e=>{if(!menu.hidden&&!e.target.closest('.accountMenuWrap'))closeMenu();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!menu.hidden){e.preventDefault();closeMenu(true);}});
@@ -25,3 +25,4 @@ function resetMarks(){for(const mark of document.querySelectorAll('.pg-mark')){m
 document.addEventListener('pointermove',e=>{if(root.classList.contains('reduce-motion')||e.pointerType!=='mouse')return;px=e.clientX;py=e.clientY;if(frame)return;frame=requestAnimationFrame(()=>{frame=0;root.style.setProperty('--mx',Math.round(px/innerWidth*100)+'%');root.style.setProperty('--my',Math.round(py/innerHeight*100)+'%');for(const mark of document.querySelectorAll('.pg-mark')){const box=mark.getBoundingClientRect();if(!box.width)continue;const dx=px-(box.left+box.width/2),dy=py-(box.top+box.height/2),dist=Math.hypot(dx,dy);const strength=Math.max(0,1-dist/360);mark.style.setProperty('--lx',Math.max(-3,Math.min(3,dx*.025))*strength+'px');mark.style.setProperty('--ly',Math.max(-3,Math.min(3,dy*.025))*strength+'px');mark.style.setProperty('--lr',Math.max(-2,Math.min(2,dx*.015))*strength+'deg');}});},{passive:true});
 document.addEventListener('pointerleave',resetMarks);
 })();
+

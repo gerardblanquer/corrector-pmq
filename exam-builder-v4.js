@@ -1,6 +1,6 @@
 (()=>{const $=id=>document.getElementById(id);let roster=[];
 const norm=s=>String(s??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-$('roster').onchange=async()=>{roster=[];try{const f=$('roster').files[0];if(!f)return;const wb=XLSX.read(await f.arrayBuffer());const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''});const h=rows.shift().map(norm);const cols=['nombre','apellido','email'].map(x=>h.indexOf(x));if(cols.some(x=>x<0))throw Error('Columnas necesarias: Nombre, Apellido, Email');roster=rows.filter(r=>r.some(Boolean)).map((r,i)=>({id:String(i+1).padStart(6,'0'),nombre:String(r[cols[0]]).trim(),apellido:String(r[cols[1]]).trim(),email:String(r[cols[2]]).trim()}));if(!roster.length||roster.some(r=>!r.nombre||!r.apellido||!r.email.includes('@')))throw Error('Revisa los datos de los alumnos');$('rosterStatus').textContent=roster.length+' alumnos preparados';}catch(e){roster=[];$('rosterStatus').textContent=e.message;}};
+$('roster').onchange=async()=>{roster=[];try{const f=$('roster').files[0];if(!f)return;const wb=XLSX.read(await f.arrayBuffer());const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''});const h=rows.shift().map(norm);const cols=['nombre','apellido','email'].map(x=>h.indexOf(x));if(cols.some(x=>x<0))throw Error('Columnas necesarias: Nombre, Apellido, Email');roster=rows.filter(r=>r.some(Boolean)).map((r,i)=>({id:String(i+1).padStart(6,'0'),nombre:String(r[cols[0]]).trim(),apellido:String(r[cols[1]]).trim(),email:String(r[cols[2]]).trim()}));if(!roster.length||roster.length>999999||roster.some(r=>!r.nombre||!r.apellido||!r.email.includes('@')))throw Error('Revisa los datos de los alumnos');$('rosterStatus').textContent=roster.length+' alumnos preparados';}catch(e){roster=[];$('rosterStatus').textContent=e.message;}};
 $('questionCount').oninput=()=> $('questionValue').textContent=$('questionCount').value;
 async function sheet(student,config){
  const {clase:cls,preguntas:n,opciones:k,puntuacion:rule}=config;
@@ -12,7 +12,7 @@ async function sheet(student,config){
  function fitted(s,x,y,maxWidth,size=10,f=font){let text=clean(s);while(text.length>1&&f.widthOfTextAtSize(text,size)>maxWidth)text=text.slice(0,-1); if(text!==clean(s))text=text.slice(0,-2)+'...';t(text,x,y,size,f);}
  const line=(x,y,w,color=gray,thickness=.5)=>p.drawLine({start:{x,y},end:{x:x+w,y},thickness,color});
  // Preserve all four registration squares and the PG1 bubble geometry.
- for(const x of [25,550])for(const y of [25,797])p.drawRectangle({x,y,width:20,height:20,color:black});
+ for(const x of [25,550])p.drawRectangle({x,y:797,width:20,height:20,color:black});for(const x of [35,560])p.drawCircle({x,y:35,size:9.5,color:black});
  // Gradient logo deliberately stays light enough to avoid being mistaken for a registration mark.
  const lx=59,ly=793,lw=26,lh=26;
  for(let i=0;i<26;i++){const f=i/25;p.drawRectangle({x:lx+i,y:ly,width:1.04,height:lh,color:rgb(.25+.18*f,.72+.15*f,.66+.15*f)});}
@@ -23,26 +23,35 @@ async function sheet(student,config){
  t(student?'HOJA DE RESPUESTAS':'SOLUCIONARIO DEL PROFESOR',60,779,10,bold,muted);
  fitted('Nombre: '+(student?student.nombre+' '+student.apellido:''),60,753,250);
  fitted('Clase: '+cls,60,733,250);
- t('Hora:',60,713);line(95,711,180);t('Fecha:',60,693);line(95,691,180);
- t('Número de estudiante: '+(student?student.id:'000000'),320,753,10,bold);
- for(let c=0;c<6;c++)for(let r=0;r<10;r++){const {x,y}=PGOMR.idPoint(c,r);p.drawCircle({x,y,size:4.7,borderColor:gray,borderWidth:.6,...(student&&Number(student.id[c])===r?{color:black}:{})});if(!student||Number(student.id[c])!==r)t(String(r),x-1.7,y-2,5);}
- t('Rellena completamente un círculo por pregunta.',60,661,9);
- t('Usa lápiz HB o 2B. Borra bien si cambias la respuesta.',60,646,9);
- t('No uses cruces, marcas ni puntos.',60,631,9);
+ fitted('Convocatoria: '+(config.convocatoria??''),60,713,250);
+ t('Hora:',60,693);line(95,691,180);t('Fecha:',60,673);line(95,671,180);
+ p.drawRectangle({x:320,y:637,width:215,height:120,borderColor:pale,borderWidth:.8});
+ t('Cómo marcar las respuestas',332,741,10,bold,teal);
+ t('Una sola opción por pregunta',332,725,8);
+ for(const x of [352,423,494])p.drawCircle({x,y:699,size:10,borderColor:gray,borderWidth:.8,...(x===352?{color:black}:{})});
+ const markLine=(x,y,x2,y2)=>p.drawLine({start:{x,y},end:{x:x2,y:y2},thickness:2,color:black});
+ markLine(417,699,422,694);markLine(422,694,430,706);markLine(488,693,500,705);markLine(488,705,500,693);
+ t('Válido',340,677,8,bold,teal);t('No: tick',407,677,8,bold,rgb(.65,.12,.12));t('No: cruz',477,677,8,bold,rgb(.65,.12,.12));
+ t('Rellena el círculo por completo en negro.',332,650,8);
+ t('Rellena completamente un único círculo.',60,650,9);
+ t('Usa lápiz HB o 2B. Borra bien si cambias.',60,637,9);
+ t('No uses ticks, cruces ni puntos.',60,624,9);
  const plus=v=>(v>0?'+':'')+String(v).replace('.',',');
  t('Acierto '+plus(rule.correcta)+'  |  Error '+plus(rule.incorrecta)+'  |  Blanco '+plus(rule.blanco),60,616,8,font,muted);
  line(48,607,499,pale,.8);
  for(let i=0;i<n;i++){const q=PGOMR.points(i,n,k);t(String(i+1),q.x,q.y-3,8);for(let j=0;j<k;j++){const {x,y}=q.bubbles[j];p.drawCircle({x,y,size:6.5,borderColor:gray,borderWidth:.7});t('ABCD'[j],x-2.6,y-2.8,7);}}
  // Machine-readable exam code: keep the strip intact on printed copies.
- PGOMR.codeBits(config,student?'student':'key').forEach((bit,i)=>{if(bit){const b=PGOMR.codeTile(i);p.drawRectangle({x:b.x,y:b.y-b.h/2,width:b.w,height:b.h,color:black});}});
- t('PG2 | '+n+' preguntas | '+k+' opciones',60,40,8,font,muted);
+ PGOMR.codeBits(config,student?'student':'key',student?.id).forEach((bit,i)=>{if(bit){const b=PGOMR.codeTile(i,config);p.drawRectangle({x:b.x,y:b.y-b.h/2,width:b.w,height:b.h,color:black});}});
+ t('PG3 | '+n+' preguntas | '+k+' opciones',60,40,8,font,muted);
  const footer='Powered by ProfGrader';t(footer,535-font.widthOfTextAtSize(footer,9),40,9,font,teal);
  return d.save();
 }
+window.PGSheet=sheet;
 function getRule(){const vals=['scoreCorrect','scoreWrong','scoreBlank'].map(id=>$(id).value);if(vals.some(v=>!v.trim()))throw Error('Completa los tres valores de puntuación.');return PGOMR.scoring({correcta:Number(vals[0]),incorrecta:Number(vals[1]),blanco:Number(vals[2])});}
 function scorePreview(){const n=Number($('questionCount').value);try{const r=getRule();$('scorePreview').textContent='Puntuación máxima: '+Number((n*r.correcta).toFixed(4)).toLocaleString('es-ES')+' puntos. La nota se calculará sobre 10.';$('scorePreview').classList.remove('invalid');}catch(e){$('scorePreview').textContent=e.message;$('scorePreview').classList.add('invalid');}}
 $('questionCount').oninput=()=>{$('questionValue').textContent=$('questionCount').value;scorePreview();};
 for(const id of ['scoreCorrect','scoreWrong','scoreBlank'])$(id).oninput=scorePreview;
 scorePreview();
-$('buildExam').onclick=async()=>{const btn=$('buildExam');btn.disabled=true;const controls=['roster','className','questionCount','optionCount','scoreCorrect','scoreWrong','scoreBlank'];controls.forEach(id=>$(id).disabled=true);try{const cls=$('className').value.trim(),n=Number($('questionCount').value),k=Number($('optionCount').value),puntuacion=getRule();if(!roster.length||!cls)throw Error('Selecciona el Excel e introduce la clase');if(!Number.isInteger(n)||n<1||n>100||![2,3,4].includes(k))throw Error('Configuración de preguntas inválida');const config={version:'PG2',codigo:PGOMR.newCode(),clase:cls,preguntas:n,opciones:k,puntuacion,alumnos:roster.slice()};const zip=new JSZip();for(const [i,s] of config.alumnos.entries()){$('buildStatus').textContent='Generando '+(i+1)+' / '+config.alumnos.length;zip.file('Alumnos/'+s.id+'.pdf',await sheet(s,config));}zip.file('Solucionario.pdf',await sheet(null,config));zip.file('configuracion.json',JSON.stringify(config,null,2));const blob=await zip.generateAsync({type:'blob'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='ProfGrader-examen.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);$('buildStatus').textContent='Examen generado. Conserva el ZIP: incluye configuración, puntuación y código de examen.';window.dispatchEvent(new CustomEvent('pg:config-created',{detail:config}));}catch(e){$('buildStatus').textContent=e.message;}finally{btn.disabled=false;controls.forEach(id=>$(id).disabled=false);}};
+$('buildExam').onclick=async()=>{const btn=$('buildExam');btn.disabled=true;const controls=['roster','className','convocatoria','questionCount','optionCount','scoreCorrect','scoreWrong','scoreBlank'];controls.forEach(id=>$(id).disabled=true);try{const cls=$('className').value.trim(),convocatoria=$('convocatoria').value.trim(),n=Number($('questionCount').value),k=Number($('optionCount').value),puntuacion=getRule();if(!roster.length||!cls||!convocatoria)throw Error('Selecciona el Excel e introduce la clase y la convocatoria');if(!Number.isInteger(n)||n<1||n>100||![2,3,4].includes(k))throw Error('Configuración de preguntas inválida');const config={version:'PG3',codigo:PGOMR.newCode(),clase:cls,convocatoria,preguntas:n,opciones:k,puntuacion,alumnos:roster.slice()};const zip=new JSZip(),used=new Set();for(const [i,s] of config.alumnos.entries()){$('buildStatus').textContent='Generando '+(i+1)+' / '+config.alumnos.length;zip.file('Alumnos/'+PGOMR.uniqueFilename(s,s.id,used),await sheet(s,config));}zip.file('Solucionario.pdf',await sheet(null,config));zip.file('configuracion.json',JSON.stringify(config,null,2));const blob=await zip.generateAsync({type:'blob'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='ProfGrader-examen.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);$('buildStatus').textContent='Examen generado. Conserva el ZIP: incluye configuración, puntuación y código de examen.';window.dispatchEvent(new CustomEvent('pg:config-created',{detail:config}));}catch(e){$('buildStatus').textContent=e.message;}finally{btn.disabled=false;controls.forEach(id=>$(id).disabled=false);}};
 })();
+

@@ -1,48 +1,59 @@
-import {createClient} from "https://esm.sh/@supabase/supabase-js@2";
-const env=(k:string)=>Deno.env.get(k)||"";
-const origin=env("PMQ_ORIGIN")||"https://gerardblanquer.github.io";
-const base=origin+"/corrector-pmq/";
-const headers={"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS","Content-Type":"application/json"};
-const out=(v:unknown,status=200)=>new Response(JSON.stringify(v),{status,headers});
-const db=createClient(env("SUPABASE_URL"),env("SUPABASE_SERVICE_ROLE_KEY"),{auth:{persistSession:false}});
-async function checked(p:any){const r=await p;if(r.error)throw r.error;return r.data;}
-async function provider(url:string,init:RequestInit){const r=await fetch(url,init);const j=await r.json();if(!r.ok)throw Error("Proveedor de pago no disponible");return j;}
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+const origin=Deno.env.get("PG_APP_ORIGIN")||"";
+const headers={"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS","Content-Type":"application/json","Cache-Control":"no-store","Vary":"Origin"};
+const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers});
+const assert=(error:unknown)=>{if(error)throw new Error("Database operation failed");};
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 Deno.serve(async req=>{
- if(req.method==="OPTIONS")return new Response(null,{headers});
- if(req.method!=="POST")return out({error:"Method"},405);
- try{
- const token=req.headers.get("Authorization")?.replace(/^Bearer /i,"")||"";
- const {data:{user},error}=await db.auth.getUser(token);
- if(error||!user||!user.email||!user.email_confirmed_at)return out({error:"Sesión no válida"},401);
- const email=user.email.toLowerCase(),now=new Date().toISOString();
- const admin=!!await checked(db.from("pmq_admins").select("user_id").eq("user_id",user.id).maybeSingle());
- const grant=await checked(db.from("pmq_grants").select("expires_at").eq("email",email).maybeSingle());
- const paid=await checked(db.from("pmq_subscriptions").select("external_id").eq("user_id",user.id).eq("active",true).gt("valid_until",now).limit(1));
- const allowed=admin||!!(grant&&(!grant.expires_at||grant.expires_at>now))||paid.length>0;
- const body=await req.json();
- if(body.action==="status")return out({allowed,admin});
- if(body.action==="grant"||body.action==="revoke"){
- if(!admin)return out({error:"No autorizado"},403);
- const target=String(body.email||"").trim().toLowerCase();
- if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target))return out({error:"Correo inválido"},400);
- if(body.action==="revoke")await checked(db.from("pmq_grants").delete().eq("email",target));
- else {const expires=body.expires?new Date(body.expires+"T23:59:59Z").toISOString():null;await checked(db.from("pmq_grants").upsert({email:target,expires_at:expires}));}
- return out({ok:true});
- }
- if(allowed)return out({error:"Ya tienes acceso"},409);
- if(body.action==="checkout"){
- if(!env("STRIPE_SECRET_KEY")||!env("STRIPE_PRICE_ID"))return out({error:"Stripe pendiente de configuración"},503);
- const form=new URLSearchParams({"mode":"subscription","line_items[0][price]":env("STRIPE_PRICE_ID"),"line_items[0][quantity]":"1","customer_email":email,"client_reference_id":user.id,"subscription_data[metadata][user_id]":user.id,"success_url":base+"?payment=return","cancel_url":base});
- const r=await provider("https://api.stripe.com/v1/checkout/sessions",{method:"POST",headers:{Authorization:"Bearer "+env("STRIPE_SECRET_KEY"),"Content-Type":"application/x-www-form-urlencoded"},body:form});
- return out({url:r.url});
- }
- if(body.action==="paypal-checkout"){
- if(!env("PAYPAL_CLIENT_ID")||!env("PAYPAL_SECRET")||!env("PAYPAL_PLAN_ID"))return out({error:"PayPal pendiente de configuración"},503);
- const host=env("PAYPAL_MODE")==="live"?"https://api-m.paypal.com":"https://api-m.sandbox.paypal.com";
- const t=await provider(host+"/v1/oauth2/token",{method:"POST",headers:{Authorization:"Basic "+btoa(env("PAYPAL_CLIENT_ID")+":"+env("PAYPAL_SECRET")),"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=client_credentials"});
- const r=await provider(host+"/v1/billing/subscriptions",{method:"POST",headers:{Authorization:"Bearer "+t.access_token,"Content-Type":"application/json"},body:JSON.stringify({plan_id:env("PAYPAL_PLAN_ID"),custom_id:user.id,application_context:{brand_name:"ProfGrader",return_url:base+"?payment=return",cancel_url:base,user_action:"SUBSCRIBE_NOW"}})});
- const url=r.links?.find((x:any)=>x.rel==="approve")?.href;if(!url)throw Error("No approval link");return out({url});
- }
- return out({error:"Acción desconocida"},400);
- }catch(e){console.error(e);return out({error:"No se pudo completar la operación"},500);}
+  if(!origin||!origin.startsWith("https://")||new URL(origin).hostname.endsWith(".github.io"))return json({error:"Production origin not configured"},503);
+  if(req.method==="OPTIONS")return new Response(null,{headers});
+  if(req.method!=="POST")return json({error:"Method not allowed"},405);
+  if(req.headers.get("origin")&&req.headers.get("origin")!==origin)return json({error:"Origin not allowed"},403);
+  const token=req.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
+  if(!token)return json({error:"Authentication required"},401);
+  try{
+    const url=Deno.env.get("SUPABASE_URL"),secret=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if(!url||!secret)return json({error:"Service unavailable"},503);
+    const db=createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false}});
+    const {data:{user},error:authError}=await db.auth.getUser(token);
+    if(authError||!user||!user.email_confirmed_at)return json({error:"Verified account required"},401);
+    const {data:admin,error:adminErr}=await db.from("pmq_admins").select("user_id").eq("user_id",user.id).maybeSingle();assert(adminErr);
+    const body=await req.json();const action=body.action;
+    if(action==="status"){
+      const {data:seats,error}=await db.from("pg_seats").select("pg_licenses!inner(id,plan,valid_until,revoked_at)").eq("user_id",user.id).is("revoked_at",null).is("pg_licenses.revoked_at",null).gt("pg_licenses.valid_until",new Date().toISOString());assert(error);
+      const {data:commercial,error:ce}=await db.from("pg_commercial").select("enabled,terms_version").eq("singleton",true).single();assert(ce);
+      const {data:plans,error:pe}=await db.from("pg_plans").select("code,seats,price_cents,months,approved");assert(pe);
+      const {data:payments,error:payErr}=await db.from("pg_payments").select("id,plan,method,state,created_at").eq("user_id",user.id).order("created_at",{ascending:false}).limit(25);assert(payErr);
+      const beta=Deno.env.get("PG_BETA_ENABLED")==="true";
+      return json({allowed:!!admin||!!seats?.length||beta,admin:!!admin,pro:!!admin||!!seats?.length,beta,licenses:seats??[],commercial,plans,payments});
+    }
+    if(action==="request_payment"){
+      const {data,error}=await db.rpc("pg_act",{actor:user.id,operation:action,args:{plan:body.plan,method:body.method,terms_version:body.terms_version}});
+      if(error)return json({error:"Solicitud no disponible o ya pendiente."},400);
+      return json(data);
+    }
+    if(!admin)return json({error:"Forbidden"},403);
+    // The operator must explicitly enroll MFA and use AAL2 to read PII or mutate permissions.
+    const claims=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/").padEnd(Math.ceil(token.split(".")[1].length/4)*4,"=")),c=>c.charCodeAt(0))));
+    if(claims.aal!=="aal2")return json({error:"Administrator MFA required"},403);
+    if(action==="users"){
+      const page=Math.max(1,Math.min(100000,Number(body.page)||1)),perPage=50;
+      const {data,error}=await db.auth.admin.listUsers({page,perPage});assert(error);
+      return json({users:data.users.map(u=>({id:u.id,email:u.email,created_at:u.created_at,verified:!!u.email_confirmed_at})),page,more:data.users.length===perPage});
+    }
+    if(action==="admin_data"){
+      const page=Math.max(1,Math.min(100000,Number(body.page)||1)),from=(page-1)*50;
+      const [licenses,payments]=await Promise.all([
+        db.from("pg_licenses").select("id,plan,owner_id,capacity,valid_until,revoked_at,source,pg_seats(user_id,revoked_at)").order("created_at",{ascending:false}).range(from,from+49),
+        db.from("pg_payments").select("id,user_id,plan,method,amount_cents,currency,state,created_at").eq("state","pending").order("created_at",{ascending:false}).range(from,from+49)
+      ]);assert(licenses.error);assert(payments.error);return json({licenses:licenses.data,payments:payments.data,more:licenses.data?.length===50||payments.data?.length===50});
+    }
+    if(["create_license","assign_seat","revoke_seat","revoke_license","confirm_payment","reject_payment"].includes(action)){
+      for(const field of ["user_id","license_id","payment_id"])if(body[field]!==undefined&&!uuid.test(String(body[field])))return json({error:"Invalid ID"},400);
+      const {data,error}=await db.rpc("pg_act",{actor:user.id,operation:action,args:body});
+      if(error)return json({error:"Operación rechazada: comprueba la licencia, límites, vigencia o datos del pago."},400);
+      return json(data);
+    }
+    return json({error:"Unknown action"},400);
+  }catch{return json({error:"Service unavailable"},503);}
 });
