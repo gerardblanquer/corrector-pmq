@@ -1,6 +1,10 @@
 (()=>{const $=id=>document.getElementById(id);let roster=[];
-const norm=s=>String(s??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-$('roster').onchange=async()=>{roster=[];try{const f=$('roster').files[0];if(!f)return;const wb=XLSX.read(await f.arrayBuffer());const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''});const h=rows.shift().map(norm);const cols=['nombre','apellido','email'].map(x=>h.indexOf(x));if(cols.some(x=>x<0))throw Error('Columnas necesarias: Nombre, Apellido, Email');roster=rows.filter(r=>r.some(Boolean)).map((r,i)=>({id:String(i+1).padStart(6,'0'),nombre:String(r[cols[0]]).trim(),apellido:String(r[cols[1]]).trim(),email:String(r[cols[2]]).trim()}));if(!roster.length||roster.length>999999||roster.some(r=>!r.nombre||!r.apellido||!r.email.includes('@')))throw Error('Revisa los datos de los alumnos');$('rosterStatus').textContent=roster.length+' alumnos preparados';}catch(e){roster=[];$('rosterStatus').textContent=e.message;}};
+function parseRoster(rows){
+ if(!Array.isArray(rows)||rows.length<2)throw Error('El Excel debe incluir una fila de encabezados y al menos un alumno.');
+ const list=[];for(let i=1;i<rows.length;i++){const r=rows[i]??[],[nombre,apellido,email]=[0,1,2].map(j=>String(r[j]??'').trim());if(!nombre&&!apellido&&!email)continue;if(!nombre||!apellido)throw Error('Fila '+(i+1)+': faltan el nombre o el apellido.');if(email&&!/^[^\s@]+@[^\s@]+$/.test(email))throw Error('Fila '+(i+1)+': correo no válido. Déjalo vacío si no lo conoces.');list.push({id:String(list.length+1).padStart(6,'0'),nombre,apellido,email});}if(!list.length||list.length>999999)throw Error('No hay alumnos válidos o la lista es demasiado grande.');return list;
+}
+window.PGParseRoster=parseRoster;
+$('roster').onchange=async()=>{roster=[];try{const f=$('roster').files[0];if(!f)return;const wb=XLSX.read(await f.arrayBuffer());const ws=wb.Sheets[wb.SheetNames[0]];if(!ws||!ws['!ref'])throw Error('El Excel está vacío.');const last=XLSX.utils.decode_range(ws['!ref']).e.r;if(last>100000)throw Error('La hoja tiene demasiadas filas.');const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',blankrows:true,range:{s:{r:0,c:0},e:{r:last,c:2}}});roster=parseRoster(rows);$('rosterStatus').textContent=roster.length+' alumnos preparados';}catch(e){roster=[];$('rosterStatus').textContent=e.message;}};
 $('questionCount').oninput=()=> $('questionValue').textContent=$('questionCount').value;
 async function sheet(student,config){
  const {clase:cls,preguntas:n,opciones:k,puntuacion:rule}=config;
@@ -25,6 +29,16 @@ async function sheet(student,config){
  fitted('Clase: '+cls,60,733,250);
  fitted('Convocatoria: '+(config.convocatoria??''),60,713,250);
  t('Hora:',60,693);line(95,691,180);t('Fecha:',60,673);line(95,671,180);
+ if(config.version==='PG4'){
+  t('Cómo marcar las respuestas',321,790,9,bold,teal);
+  for(const x of [348,422,496])p.drawCircle({x,y:771,size:7.5,borderColor:gray,borderWidth:.6,...(x===348?{color:black}:{})});
+  const m=(x,y,x2,y2)=>p.drawLine({start:{x,y},end:{x:x2,y:y2},thickness:1.6,color:black});
+  m(417,771,421,767);m(421,767,427,777);m(491,766,501,776);m(491,776,501,766);
+  t('Válido',335,756,7,bold,teal);t('No: tick',407,756,7,bold,rgb(.65,.12,.12));t('No: cruz',481,756,7,bold,rgb(.65,.12,.12));
+  const bits=student?await PGMeta.studentPayload(config,student):PGMeta.keyPayload(config);
+  for(let i=0;i<bits.length;i++)if(bits[i]){const {x,y}=PGMeta.matrixPoint(i);p.drawRectangle({x,y,width:PGMeta.STEP,height:PGMeta.STEP,color:black});}
+  t('Código de lectura automática · No cubrir',321,614,7,font,muted);
+ }else{
  p.drawRectangle({x:320,y:637,width:215,height:120,borderColor:pale,borderWidth:.8});
  t('Cómo marcar las respuestas',332,741,10,bold,teal);
  t('Una sola opción por pregunta',332,725,8);
@@ -33,6 +47,7 @@ async function sheet(student,config){
  markLine(417,699,422,694);markLine(422,694,430,706);markLine(488,693,500,705);markLine(488,705,500,693);
  t('Válido',340,677,8,bold,teal);t('No: tick',407,677,8,bold,rgb(.65,.12,.12));t('No: cruz',477,677,8,bold,rgb(.65,.12,.12));
  t('Rellena el círculo por completo en negro.',332,650,8);
+ }
  t('Rellena completamente un único círculo.',60,650,9);
  t('Usa lápiz HB o 2B. Borra bien si cambias.',60,637,9);
  t('No uses ticks, cruces ni puntos.',60,624,9);
@@ -42,7 +57,7 @@ async function sheet(student,config){
  for(let i=0;i<n;i++){const q=PGOMR.points(i,n,k);t(String(i+1),q.x,q.y-3,8);for(let j=0;j<k;j++){const {x,y}=q.bubbles[j];p.drawCircle({x,y,size:6.5,borderColor:gray,borderWidth:.7});t('ABCD'[j],x-2.6,y-2.8,7);}}
  // Machine-readable exam code: keep the strip intact on printed copies.
  PGOMR.codeBits(config,student?'student':'key',student?.id).forEach((bit,i)=>{if(bit){const b=PGOMR.codeTile(i,config);p.drawRectangle({x:b.x,y:b.y-b.h/2,width:b.w,height:b.h,color:black});}});
- t('PG3 | '+n+' preguntas | '+k+' opciones',60,40,8,font,muted);
+ t(config.version+' | '+n+' preguntas | '+k+' opciones',60,40,8,font,muted);
  const footer='Powered by ProfGrader';t(footer,535-font.widthOfTextAtSize(footer,9),40,9,font,teal);
  return d.save();
 }
@@ -52,6 +67,6 @@ function scorePreview(){const n=Number($('questionCount').value);try{const r=get
 $('questionCount').oninput=()=>{$('questionValue').textContent=$('questionCount').value;scorePreview();};
 for(const id of ['scoreCorrect','scoreWrong','scoreBlank'])$(id).oninput=scorePreview;
 scorePreview();
-$('buildExam').onclick=async()=>{const btn=$('buildExam');btn.disabled=true;const controls=['roster','className','convocatoria','questionCount','optionCount','scoreCorrect','scoreWrong','scoreBlank'];controls.forEach(id=>$(id).disabled=true);try{const cls=$('className').value.trim(),convocatoria=$('convocatoria').value.trim(),n=Number($('questionCount').value),k=Number($('optionCount').value),puntuacion=getRule();if(!roster.length||!cls||!convocatoria)throw Error('Selecciona el Excel e introduce la clase y la convocatoria');if(!Number.isInteger(n)||n<1||n>100||![2,3,4].includes(k))throw Error('Configuración de preguntas inválida');const config={version:'PG3',codigo:PGOMR.newCode(),clase:cls,convocatoria,preguntas:n,opciones:k,puntuacion,alumnos:roster.slice()};const zip=new JSZip(),used=new Set();for(const [i,s] of config.alumnos.entries()){$('buildStatus').textContent='Generando '+(i+1)+' / '+config.alumnos.length;zip.file('Alumnos/'+PGOMR.uniqueFilename(s,s.id,used),await sheet(s,config));}zip.file('Solucionario.pdf',await sheet(null,config));zip.file('configuracion.json',JSON.stringify(config,null,2));const blob=await zip.generateAsync({type:'blob'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='ProfGrader-examen.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);$('buildStatus').textContent='Examen generado. Conserva el ZIP: incluye configuración, puntuación y código de examen.';window.dispatchEvent(new CustomEvent('pg:config-created',{detail:config}));}catch(e){$('buildStatus').textContent=e.message;}finally{btn.disabled=false;controls.forEach(id=>$(id).disabled=false);}};
+$('buildExam').onclick=async()=>{const btn=$('buildExam');btn.disabled=true;const controls=['roster','className','convocatoria','questionCount','optionCount','scoreCorrect','scoreWrong','scoreBlank'];controls.forEach(id=>$(id).disabled=true);try{const cls=$('className').value.trim(),convocatoria=$('convocatoria').value.trim(),n=Number($('questionCount').value),k=Number($('optionCount').value),puntuacion=getRule();if(!roster.length||!cls||!convocatoria)throw Error('Selecciona el Excel e introduce la clase y la convocatoria');if(!Number.isInteger(n)||n<1||n>100||![2,3,4].includes(k))throw Error('Configuración de preguntas inválida');const config={version:'PG4',secret:PGMeta.newSecret(),codigo:PGOMR.newCode(),clase:cls,convocatoria,preguntas:n,opciones:k,puntuacion,alumnos:roster.slice()};PGMeta.keyPayload(config);const zip=new JSZip(),used=new Set();for(const [i,s] of config.alumnos.entries()){$('buildStatus').textContent='Generando '+(i+1)+' / '+config.alumnos.length;zip.file('Alumnos/'+PGOMR.uniqueFilename(s,s.id,used),await sheet(s,config));}zip.file('Solucionario.pdf',await sheet(null,config));zip.file('configuracion.json',JSON.stringify(config,null,2));const blob=await zip.generateAsync({type:'blob'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='ProfGrader-examen.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);$('buildStatus').textContent='Examen generado. Conserva el solucionario y el ZIP en privado. Para corregir solo necesitas el solucionario y las hojas de los alumnos.';window.dispatchEvent(new CustomEvent('pg:config-created',{detail:config}));}catch(e){$('buildStatus').textContent=e.message;}finally{btn.disabled=false;controls.forEach(id=>$(id).disabled=false);}};
 })();
 
