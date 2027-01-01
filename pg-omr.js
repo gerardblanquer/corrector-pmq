@@ -56,7 +56,7 @@ function percentile(a,p){a.sort((x,y)=>x-y);return a[Math.floor((a.length-1)*p)]
 function paper(sample,map,x,y,r){const v=[];for(let i=0;i<16;i++){const ang=i*Math.PI/8;v.push(at(sample,map,x+Math.cos(ang)*r,y+Math.sin(ang)*r));}return percentile(v,.72);}
 function ink(sample,map,x,y,r,bgRadius){const bg=paper(sample,map,x,y,bgRadius),threshold=bg-Math.max(25,bg*.16);let n=0,dark=0,contrast=0;for(let dy=-r;dy<=r+.01;dy+=.67)for(let dx=-r;dx<=r+.01;dx+=.67)if(dx*dx+dy*dy<=r*r){const val=at(sample,map,x+dx,y+dy);n++;if(val<threshold)dark++;contrast+=Math.max(0,bg-val)/Math.max(bg,1);}return {fill:dark/n,contrast:contrast/n,bg};}
 function pick(scores){const sorted=scores.map((s,i)=>({...s,i})).sort((a,b)=>b.fill-a.fill);const a=sorted[0],b=sorted[1]||{fill:0};if(a.bg<100||scores.some(s=>s.bg<85))return -2;
- if(a.fill>=.64&&a.contrast>=.20&&b.fill<.47&&a.fill-b.fill>=.19)return a.i;
+ if(a.fill>=.78&&a.contrast>=.20&&b.fill<.39&&a.fill-b.fill>=.30)return a.i;
  if(a.fill<.32&&scores.every(s=>s.contrast<.23))return -1;
  return -2;
 }
