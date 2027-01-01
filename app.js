@@ -15,22 +15,32 @@ async function scan(bytes){
  const w=c.width,h=c.height,d=ctx.getImageData(0,0,w,h).data;
  const dark=(x,y)=>{let k=(Math.round(y)*w+Math.round(x))*4;return d[k]<100&&d[k+1]<100&&d[k+2]<100;};
  function marker(nx,ny){
- let ex=nx*w,ey=ny*h,rx=w*.045,ry=h*.035,best=null;
- for(let y=Math.max(2,Math.floor(ey-ry));y<Math.min(h-2,ey+ry);y+=2)for(let x=Math.max(2,Math.floor(ex-rx));x<Math.min(w-2,ex+rx);x+=2){
- let n=0;for(let a=-2;a<=2;a++)for(let b=-2;b<=2;b++)if(dark(x+a*w*.004,y+b*h*.003))n++;
- if(n===25){let dist=(x-ex)**2+(y-ey)**2;if(!best||dist<best.dist)best={x,y,dist};}}
- if(!best)throw Error('No se localizaron los cuadrados de registro');
- let x=best.x,y=best.y,l=x,r=x,t=y,b=y;
+ const left=nx<.5,top=ny<.5;
+ const x0=Math.floor(w*(left?.045:.70)),x1=Math.ceil(w*(left?.30:.955));
+ const y0=Math.floor(h*(top?.035:.76)),y1=Math.ceil(h*(top?.22:.965));
+ let best=null;
+ for(let y=y0;y<y1;y+=2)for(let x=x0;x<x1;x+=2){
+ if(!dark(x,y)||!dark(x-w*.007,y)||!dark(x+w*.007,y)||!dark(x,y-h*.005)||!dark(x,y+h*.005))continue;
+ let l=x,r=x,t=y,b=y;
  while(l>0&&dark(l-1,y))l--;while(r<w-1&&dark(r+1,y))r++;while(t>0&&dark(x,t-1))t--;while(b<h-1&&dark(x,b+1))b++;
- if(r-l<w*.012||r-l>w*.045||b-t<h*.009||b-t>h*.04)throw Error('Registro no válido');
- return [(l+r)/2,(t+b)/2];
+ const bw=r-l+1,bh=b-t+1;
+ if(bw<w*.016||bw>w*.055||bh<h*.011||bh>h*.045||bw/bh<.78||bw/bh>1.28)continue;
+ let fill=0,total=0;for(let yy=t+1;yy<b;yy+=2)for(let xx=l+1;xx<r;xx+=2){total++;if(dark(xx,yy))fill++;}
+ if(!total||fill/total<.94)continue;
+ const cx=(l+r)/2,cy=(t+b)/2,score=bw*bh*(fill/total);
+ if(!best||score>best.score)best={x:cx,y:cy,score};
+ }
+ if(!best)throw Error('No se localizaron los cuadrados de registro');
+ return [best.x,best.y];
  }
  const a=marker(100/768,106/1024),b=marker(668/768,106/1024),e=marker(100/768,940/1024),f=marker(668/768,940/1024);
+ if(b[0]-a[0]<w*.5||f[0]-e[0]<w*.5||e[1]-a[1]<h*.55||f[1]-b[1]<h*.55)throw Error('Geometría de registro no válida');
+ const sx=(b[0]-a[0]+f[0]-e[0])/1136,sy=(e[1]-a[1]+f[1]-b[1])/1668;
  const map=(x,y)=>{let u=(x-100)/568,v=(y-106)/834;return [a[0]*(1-u)*(1-v)+b[0]*u*(1-v)+e[0]*(1-u)*v+f[0]*u*v,a[1]*(1-u)*(1-v)+b[1]*u*(1-v)+e[1]*(1-u)*v+f[1]*u*v];};
  const answers=[],positions=[];
  for(let i=0;i<50;i++){let [x,y]=points(i),scores=[];
  for(let j=0;j<4;j++){let [cx,cy]=map(x+j*22,y),n=0,total=0;
- for(let u=-5;u<=5;u++)for(let v=-5;v<=5;v++)if(u*u+v*v<=25){total++;if(dark(cx+u*w/768,cy+v*h/1024))n++;}
+ for(let u=-5;u<=5;u++)for(let v=-5;v<=5;v++)if(u*u+v*v<=25){total++;if(dark(cx+u*sx,cy+v*sy))n++;}
  scores.push(n/total);}
  let hits=scores.map((s,j)=>s>=.65?j:-1).filter(j=>j>=0);
  answers.push(hits.length===1&&scores.every((s,j)=>j===hits[0]||s<.32)?'ABCD'[hits[0]]:scores.every(s=>s<.32)?'-':'?');
