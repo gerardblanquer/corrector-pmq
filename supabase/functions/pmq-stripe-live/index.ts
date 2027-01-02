@@ -6,15 +6,21 @@ const key=env("STRIPE_LIVE_SECRET_KEY"), price=env("STRIPE_LIVE_PRICE_ID"), hook
 const keyOK=key.startsWith("sk_live_")||key.startsWith("rk_live_"),priceOK=/^price_[A-Za-z0-9]{5,200}$/.test(price),hookOK=hook.startsWith("whsec_");
 const headers={"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"};
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers});
-const read=async(path:string)=>{const r=await fetch("https://api.stripe.com"+path,{headers:{Authorization:"Bearer "+key,"Stripe-Version":"2024-06-20"},signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error("Stripe read failed");return await r.json();};
+const read=async(path:string)=>{
+ try{
+  const r=await fetch("https://api.stripe.com"+path,{headers:{Authorization:"Bearer "+key,"Stripe-Version":"2024-06-20"},signal:AbortSignal.timeout(10000)});
+  if(!r.ok)return {ok:false,status:r.status};
+  return {ok:true,status:r.status,value:await r.json()};
+ }catch{return {ok:false,status:0};}
+};
 let cached:Record<string,unknown>|null=null, checkedAt=0,pending:Promise<Record<string,unknown>>|null=null;
 async function health(){
- const base={production_project:bound,live_key_configured:keyOK,price_configured:priceOK,webhook_secret_configured:hookOK,checkout_enabled:false};
+ const base={production_project:bound,live_key_configured:keyOK,price_configured:priceOK,webhook_secret_configured:hookOK,webhook_secret_present:hook.length>0,checkout_enabled:false};
  if(!bound||!keyOK||!priceOK)return base;
  if(cached&&Date.now()-checkedAt<60000)return cached;
  if(pending)return pending;
- pending=(async()=>{const [account,p]=await Promise.allSettled([read("/v1/account"),read("/v1/prices/"+price)]);
- const result={...base,account_authenticated:account.status==="fulfilled",...(account.status==="fulfilled"?accountReadiness(account.value):{}),price_verified:p.status==="fulfilled"&&isLiveAnnualPrice(p.value,price)};
+ pending=(async()=>{const [account,p]=await Promise.all([read("/v1/account"),read("/v1/prices/"+price)]);
+ const result={...base,account_authenticated:account.ok,account_http_status:account.status,...(account.ok?accountReadiness(account.value):{}),price_http_status:p.status,price_verified:p.ok&&isLiveAnnualPrice(p.value,price)};
  cached=result;checkedAt=Date.now();return result;})();
  try{return await pending;}finally{pending=null;}
 }
