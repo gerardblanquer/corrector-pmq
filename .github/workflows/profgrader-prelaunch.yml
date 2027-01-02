@@ -1,0 +1,51 @@
+name: Deploy ProfGrader production prelaunch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/profgrader-prelaunch.yml'
+      - 'scripts/build-prelaunch.mjs'
+      - 'scripts/ensure-production-project.mjs'
+      - 'index.html'
+      - '*.js'
+      - '*.css'
+permissions:
+  contents: read
+concurrency:
+  group: profgrader-cloudflare-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Test and build guest-only production preview
+        env:
+          PG_SUPABASE_URL: https://hunegzkfqeqjzwqjqsrp.supabase.co
+          # A browser-publishable identifier, not a private/server API key.
+          PG_SUPABASE_PUBLISHABLE_KEY: sb_publishable_cnl9yuLwlAyOZFVCmufMAg_ZjZK39dG
+        run: |
+          node tests/grade-stats.test.js
+          node tests/omr.test.js
+          node tests/account-email.test.js
+          node tests/paypal-checkout.test.mjs
+          node scripts/build-prelaunch.mjs
+      - name: Ensure separate production Pages project
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_PAGES_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_PAGES_ACCOUNT_ID }}
+        run: node scripts/ensure-production-project.mjs
+      - name: Publish prelaunch preview (no payments)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_PAGES_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_PAGES_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: npx --yes wrangler@4.136.3 pages deploy dist-prelaunch --project-name=profgrader-production-gerardblanquer --branch=main

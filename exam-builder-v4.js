@@ -18,17 +18,18 @@ async function sheet(student,config){
  // Preserve all four registration squares and the PG1 bubble geometry.
  for(const x of [25,550])p.drawRectangle({x,y:797,width:20,height:20,color:black});for(const x of [35,560])p.drawCircle({x,y:35,size:9.5,color:black});
  // Gradient logo deliberately stays light enough to avoid being mistaken for a registration mark.
- const lx=59,ly=793,lw=26,lh=26;
- for(let i=0;i<26;i++){const f=i/25;p.drawRectangle({x:lx+i,y:ly,width:1.04,height:lh,color:rgb(.25+.18*f,.72+.15*f,.66+.15*f)});}
+ const lx=59,ly=796,lw=20,lh=20;
+ for(let i=0;i<26;i++){const f=i/25;p.drawRectangle({x:lx+i*lw/26,y:ly,width:lw/26+.02,height:lh,color:rgb(.25+.18*f,.72+.15*f,.66+.15*f)});}
  const white=rgb(1,1,1);
- function stroke(x1,y1,x2,y2,width=1.35,color=white){p.drawLine({start:{x:lx+x1,y:ly+y1},end:{x:lx+x2,y:ly+y2},thickness:width,color});}
+ function stroke(x1,y1,x2,y2,width=1.35,color=white){p.drawLine({start:{x:lx+x1*lw/26,y:ly+y1*lh/26},end:{x:lx+x2*lw/26,y:ly+y2*lh/26},thickness:width,color});}
  stroke(7,5,7,21);stroke(7,21,15,21);stroke(15,21,20,16);stroke(20,16,20,5);stroke(20,5,7,5);stroke(15,21,15,16);stroke(15,16,20,16);stroke(10,12,13,9,2.1,teal);stroke(13,9,18,14,2.1,teal);
- t('ProfGrader',94,800,21,brand,teal);
+ t('ProfGrader',85,800,16,brand,teal);
  t(student?'HOJA DE RESPUESTAS':'SOLUCIONARIO DEL PROFESOR',60,779,10,bold,muted);
- fitted('Nombre: '+(student?student.nombre+' '+student.apellido:''),60,753,250);
- fitted('Clase: '+cls,60,733,250);
- fitted('Convocatoria: '+(config.convocatoria??''),60,713,250);
- t('Hora:',60,693);line(95,691,180);t('Fecha:',60,673);line(95,671,180);
+ fitted('Nombre: '+(student?student.nombre+' '+student.apellido:''),60,758,250);
+ fitted('Asignatura: '+cls,60,740,250);
+ fitted('Centro: '+(config.centro??''),60,722,250);
+ fitted('Convocatoria: '+(config.convocatoria??''),60,704,250);
+ t('Hora:',60,686);line(95,684,180);t('Fecha:',60,668);line(95,666,180);
  if(config.version==='PG4'){
   t('Cómo marcar las respuestas',321,790,9,bold,teal);
   for(const x of [348,422,496])p.drawCircle({x,y:771,size:7.5,borderColor:gray,borderWidth:.6,...(x===348?{color:black}:{})});
@@ -67,6 +68,6 @@ function scorePreview(){const n=Number($('questionCount').value);try{const r=get
 $('questionCount').oninput=()=>{$('questionValue').textContent=$('questionCount').value;scorePreview();};
 for(const id of ['scoreCorrect','scoreWrong','scoreBlank'])$(id).oninput=scorePreview;
 scorePreview();
-$('buildExam').onclick=async()=>{const btn=$('buildExam');btn.disabled=true;const controls=['roster','className','convocatoria','questionCount','optionCount','scoreCorrect','scoreWrong','scoreBlank'];controls.forEach(id=>$(id).disabled=true);try{const cls=$('className').value.trim(),convocatoria=$('convocatoria').value.trim(),n=Number($('questionCount').value),k=Number($('optionCount').value),puntuacion=getRule();if(!roster.length||!cls||!convocatoria)throw Error('Selecciona el Excel e introduce la clase y la convocatoria');if(!Number.isInteger(n)||n<1||n>100||![2,3,4].includes(k))throw Error('Configuración de preguntas inválida');const config={version:'PG4',secret:PGMeta.newSecret(),codigo:PGOMR.newCode(),clase:cls,convocatoria,preguntas:n,opciones:k,puntuacion,alumnos:roster.slice()};PGMeta.keyPayload(config);const zip=new JSZip(),used=new Set();for(const [i,s] of config.alumnos.entries()){$('buildStatus').textContent='Generando '+(i+1)+' / '+config.alumnos.length;zip.file('Alumnos/'+PGOMR.uniqueFilename(s,s.id,used),await sheet(s,config));}zip.file('Solucionario.pdf',await sheet(null,config));zip.file('configuracion.json',JSON.stringify(config,null,2));const blob=await zip.generateAsync({type:'blob'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='ProfGrader-examen.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);$('buildStatus').textContent='Examen generado. Conserva el solucionario y el ZIP en privado. Para corregir solo necesitas el solucionario y las hojas de los alumnos.';window.dispatchEvent(new CustomEvent('pg:config-created',{detail:config}));}catch(e){$('buildStatus').textContent=e.message;}finally{btn.disabled=false;controls.forEach(id=>$(id).disabled=false);}};
+$('buildExam').onclick=async()=>{const btn=$('buildExam');btn.disabled=true;const controls=['roster','className','centerName','convocatoria','questionCount','optionCount','scoreCorrect','scoreWrong','scoreBlank'];controls.forEach(id=>$(id).disabled=true);try{const cls=$('className').value.trim(),centro=$('centerName').value.trim(),convocatoria=$('convocatoria').value.trim(),n=Number($('questionCount').value),k=Number($('optionCount').value),puntuacion=getRule();if(!roster.length||!cls||!centro||!convocatoria)throw Error('Selecciona el Excel e introduce la asignatura, el centro y la convocatoria');if(!Number.isInteger(n)||n<1||n>100||![2,3,4].includes(k))throw Error('Configuración de preguntas inválida');const config={version:'PG4',secret:PGMeta.newSecret(),codigo:PGOMR.newCode(),clase:cls,centro,convocatoria,preguntas:n,opciones:k,puntuacion,alumnos:roster.slice()};PGMeta.keyPayload(config);const zip=new JSZip(),used=new Set();for(const [i,s] of config.alumnos.entries()){$('buildStatus').textContent='Generando '+(i+1)+' / '+config.alumnos.length;zip.file('Alumnos/'+PGOMR.uniqueFilename(s,s.id,used),await sheet(s,config));}zip.file('Solucionario.pdf',await sheet(null,config));zip.file('configuracion.json',JSON.stringify(config,null,2));const blob=await zip.generateAsync({type:'blob'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='ProfGrader-examen.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);$('buildStatus').textContent='Examen generado. Conserva el solucionario y el ZIP en privado. Para corregir solo necesitas el solucionario y las hojas de los alumnos.';window.dispatchEvent(new CustomEvent('pg:config-created',{detail:config}));}catch(e){$('buildStatus').textContent=e.message;}finally{btn.disabled=false;controls.forEach(id=>$(id).disabled=false);}};
 })();
 

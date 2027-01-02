@@ -34,9 +34,17 @@ jobs:
           PG_SUPABASE_URL: https://amvjjuebhcwojiqxxdwv.supabase.co
           PG_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.PG_SUPABASE_PUBLISHABLE_KEY }}
         run: |
+          node tests/grade-stats.test.js
+          node tests/omr.test.js
           node tests/account-email.test.js
           node tests/paypal-checkout.test.mjs
           node scripts/build-staging.mjs
+      - name: Test printed and scanned sheets
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund pdf-lib@1.17.1 pdfjs-dist@4.10.38 @napi-rs/canvas@0.1.80
+          python -m pip install PyMuPDF Pillow
+          node tests/printed.test.js
+          node tests/pg4.test.js
       - name: Ensure dedicated Cloudflare Pages project exists
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_PAGES_API_TOKEN }}

@@ -11,14 +11,14 @@ class Element{
  constructor(){this.hidden=false;this.disabled=false;this.value='';this.textContent='';this.children=[];this.style={};this.checked=false;this.classList={toggle(){},add(){},remove(){}};}
  replaceChildren(...v){this.children=v;}
  append(...v){this.children.push(...v);}
- querySelector(){return this.heading??=new Element();}
+ querySelector(selector){this.selectors??=new Map();if(!this.selectors.has(selector))this.selectors.set(selector,new Element());return this.selectors.get(selector);}
  setAttribute(){}
  removeAttribute(){}
  scrollIntoView(){}
  checkValidity(){return !this.value||/^[^\s@]+@[^\s@]+$/.test(this.value);}
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
-async function setup({demo=false,verified=true,withSession=true,allowed=true,resendError=false,checkout=false,trial=false}={}){
+async function setup({demo=false,verified=true,withSession=true,allowed=true,resendError=false,checkout=false,trial=false,production=false,serverMode=production?'live':'sandbox',legalVersion=production?'live-test-v1':'sandbox-test',guestEnabled=false}={}){
  const elements=new Map(ids.map(id=>[id,new Element()])),get=id=>{assert(elements.has(id),'Unknown DOM element '+id);return elements.get(id);};
  let user=withSession?{id:'test-user-1',email:'old@example.test',email_confirmed_at:verified?'2027-01-02T00:00:00Z':null,user_metadata:{full_name:'Test Teacher'}}:null;
  let callback,now=1000000,timers=[],sdkCalls=0,reloaded=false,assigned=null,remaining=30;
@@ -34,11 +34,11 @@ async function setup({demo=false,verified=true,withSession=true,allowed=true,res
    signOut:async()=>{calls.push(['signOut']);user=null;},
    resetPasswordForEmail:async(email,options)=>{calls.push(['resetPasswordForEmail',email,options]);return{error:null};}
   },
-  functions:{invoke:async(name,options)=>{calls.push(['invoke',name,options]);if(options.body.action==='reserve_correction'){const pages=options.body.pages;const accepted=trial&&pages<=remaining;if(accepted)remaining-=pages;return{data:{allowed:accepted,pro:false,remaining},error:null};}if(name==='pmq-paypal')return{data:{state:'open',order_id:'TESTORDER',approval_url:'https://www.sandbox.paypal.com/checkoutnow?token=TESTORDER'},error:null};return{data:{allowed,admin:false,pro:false,trial:{enabled:trial,remaining,limit:30},plans:checkout?[{code:'individual',price_cents:19600,months:12,seats:1,approved:true}]:[],checkout:{enabled:checkout,mode:'sandbox'},commercial:{enabled:checkout,terms_version:'sandbox-test'}},error:null};}}
+  functions:{invoke:async(name,options)=>{calls.push(['invoke',name,options]);if(options.body.action==='reserve_correction'){const pages=options.body.pages;const accepted=trial&&pages<=remaining;if(accepted)remaining-=pages;return{data:{allowed:accepted,pro:false,remaining},error:null};}if(name==='pmq-paypal')return{data:{state:'open',order_id:'TESTORDER',approval_url:'https://'+(serverMode==='live'?'www.paypal.com':'www.sandbox.paypal.com')+'/checkoutnow?token=TESTORDER'},error:null};return{data:{allowed,admin:false,pro:false,trial:{enabled:trial,remaining,limit:30},plans:checkout?[{code:'individual',price_cents:19600,months:12,seats:1,approved:true}]:[],checkout:{enabled:checkout,mode:serverMode},commercial:{enabled:checkout,terms_version:legalVersion}},error:null};}}
  };
  const hostname=demo?'gerardblanquer.github.io':'profgrader.example.test';
  const location={hostname,origin:'https://'+hostname,pathname:demo?'/corrector-pmq/':'/',reload(){reloaded=true;},assign(url){assigned=url;}};
- const window={PMQ_CONFIG:{url:'https://test.supabase.co',anonKey:'test-only'},supabase:{createClient(){sdkCalls++;return sdk;}},addEventListener(){}};
+ const window={PMQ_CONFIG:{url:'https://test.supabase.co',anonKey:'test-only',environment:production?'production':'staging',guestEnabled,termsVersion:production?'live-test-v1':undefined},supabase:{createClient(){sdkCalls++;return sdk;}},addEventListener(){}};
  const storage=new Map();
  const document={getElementById:get,createElement:()=>new Element(),createTextNode:t=>t,addEventListener(){},hidden:false};
  class FakeDate extends Date{static now(){return now;}}
@@ -128,5 +128,27 @@ const api=(t,name)=>t.calls.filter(c=>c[0]===name);
  await assert.rejects(trial.reserve(1,'batch-1'),/0 hojas gratuitas/);
  assert.equal((await demo.reserve(150,'beta-batch')).demo,true);assert.equal(demo.calls.length,0);
  console.log('PASS: staging trial checks server before processing and shows remaining sheets; demo remains offline');
- console.log('7 account/checkout/trial-flow suites passed (mocked Auth/PayPal, no real mail or payments)');
+ const livePay=await setup({allowed:false,checkout:true,production:true});
+ livePay.get('loginPlans').children[0].children.find(x=>x.textContent==='Elegir Advanced Pro').onclick();
+ const liveActions=livePay.get('loginPayment').children[0].children.find(x=>x.className==='checkout-actions');
+ const liveButton=liveActions.children.find(x=>x.textContent==='Continuar al pago seguro');
+ assert.equal(liveButton.disabled,false);await liveButton.onclick();
+ assert.equal(livePay.calls.filter(c=>c[0]==='invoke'&&c[1]==='pmq-paypal').length,0);
+ liveActions.children[0].children[0].checked=true;await liveButton.onclick();
+ assert.equal(livePay.calls.find(c=>c[0]==='invoke'&&c[1]==='pmq-paypal')[2].body.choice,'card');
+ assert.equal(livePay.assigned(),'https://www.paypal.com/checkoutnow?token=TESTORDER');
+ for(const bad of [{production:true,serverMode:'sandbox'},{production:true,legalVersion:'live-other-v2'}]){
+  const blocked=await setup({allowed:false,checkout:true,...bad});blocked.get('loginPlans').children[0].children.find(x=>x.textContent==='Elegir Advanced Pro').onclick();
+  const a=blocked.get('loginPayment').children[0].children.find(x=>x.className==='checkout-actions');assert.equal(a.children.find(x=>x.textContent==='Checkout no disponible todavía').disabled,true);
+ }
+ console.log('PASS: live guest card flow only with matching environment and accepted legal version');
+ const guest=await setup({withSession:false,guestEnabled:true});
+ assert.equal(guest.get('demo').hidden,false);assert.equal(guest.get('demo').textContent,'Continuar como invitado');
+ guest.get('demo').onclick();assert.equal(guest.get('workspace').hidden,false);assert.equal(guest.get('adminTab').hidden,true);assert.equal(guest.get('guestSignup').hidden,false);
+ assert.equal((await guest.reserve(50,'guest-batch')).guest,true);assert.equal(guest.calls.length,0);
+ guest.get('guestSignup').onclick();assert.equal(guest.get('workspace').hidden,true);assert.equal(guest.get('welcome').querySelector('h2').textContent,'Crea tu cuenta');
+ const noGuest=await setup({withSession:false,guestEnabled:false});assert.equal(noGuest.get('demo').hidden,true);
+ await assert.rejects(noGuest.reserve(1,'guest-disabled'));
+ console.log('PASS: optional local guest access, no account/checkout/administration permissions, switch to email registration');
+ console.log('9 account/checkout/trial-flow suites passed (mocked Auth/PayPal, no real mail or payments)');
 })().catch(err=>{console.error(err);process.exitCode=1;});

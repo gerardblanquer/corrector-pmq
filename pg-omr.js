@@ -100,8 +100,18 @@ function recognizeImage(img,cfg){
  for(let i=0;i<cfg.preguntas;i++){const q=points(i,cfg.preguntas,cfg.opciones),scores=q.bubbles.map(p=>ink(sample,map,p.x,p.y,4.4,9.1)),rings=q.bubbles.map(p=>ring(sample,map,p.x,p.y,6.5)),v=(Math.min(...rings)<.25||rings.reduce((sum,z)=>sum+z,0)/rings.length<.55)?-2:pick(scores);answers.push(v===-1?'-':v===-2?'?':LETTERS[v]);const pos=map(q.mark.x,q.mark.y);positions.push([pos[0]/img.w,pos[1]/img.h]);confidence.push(scores.map(s=>Number(s.fill.toFixed(2))));}
  return {id,answers,positions,confidence,alignment:best.layout,role:best.role,map};
 }
+// Use finalized grades only. Tukey fences describe distribution, not pass/fail.
+function gradeStats(rows){
+ const valid=rows.filter(r=>r.Estado==='Corregido'&&Number.isFinite(r.Nota)).sort((a,b)=>a.Nota-b.Nota),n=valid.length;
+ const pending=rows.length-n,passed=valid.filter(r=>r.Nota>=5),failed=valid.filter(r=>r.Nota<5);
+ if(!n)return {n,pending,valid,passed,failed,low:[],high:[],mean:null,median:null,sd:null,lower:null,upper:null};
+ const a=valid.map(r=>r.Nota),mean=a.reduce((s,x)=>s+x,0)/n,sd=Math.sqrt(a.reduce((s,x)=>s+(x-mean)**2,0)/n);
+ const q=p=>{const i=(n-1)*p,j=Math.floor(i);return a[j]+(a[Math.min(j+1,n-1)]-a[j])*(i-j);};
+ const iqr=q(.75)-q(.25),lower=n>=4?q(.25)-1.5*iqr:null,upper=n>=4?q(.75)+1.5*iqr:null;
+ return {n,pending,valid,passed,failed,mean,median:q(.5),sd,lower,upper,low:lower===null?[]:valid.filter(r=>r.Nota<lower),high:upper===null?[]:valid.filter(r=>r.Nota>upper)};
+}
 function uniqueFilename(student,fallback,used){const sanitize=s=>String(s).normalize('NFC').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/^\.+|[. ]+$/g,'').trim().slice(0,100)||'Alumno';const initial=Array.from(String(student?.nombre??'').trim())[0];const base=sanitize(initial&&student?.apellido?initial.toUpperCase()+'. '+student.apellido:fallback);let name=base+'.pdf',i=2;while(used.has(name.toLocaleLowerCase('es')))name=base+' ('+i+++').pdf';used.add(name.toLocaleLowerCase('es'));return name;}
 function recognize(canvas,cfg){return recognizeImage(grayOfCanvas(canvas),cfg);}
-return {points,idPoint,codeBits,codeTile,newCode,scoring,score,recognize,recognizeImage,discover,discoverImage,readMetadata,homography,uniqueFilename,DEFAULT};
+return {points,idPoint,codeBits,codeTile,newCode,scoring,score,recognize,recognizeImage,discover,discoverImage,readMetadata,homography,uniqueFilename,gradeStats,DEFAULT};
 });
 

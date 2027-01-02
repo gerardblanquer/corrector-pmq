@@ -36,7 +36,7 @@ async function rpc(db:any,name:string,args:AnyRecord){
 async function findOrder(db:any,field:"order_id"|"capture_id",value:string){
   if(!providerId(value))return null;
   const {data,error}=await db.from("pg_paypal_orders").select("*").eq(field,value).maybeSingle();
-  if(error)throw Error("Order lookup failed");return data;
+  if(error)throw Error("Order lookup failed");if(data&&data.mode!==cfg?.mode)throw Error("Order environment mismatch");return data;
 }
 async function reconcile(db:any,row:AnyRecord,allowCapture:boolean,expectedCapture?:string|null,force?:string|null){
   let order=await paypal(orderPath(row.order_id)),unit=checkOrder(order,row,cfg);
@@ -62,7 +62,9 @@ async function reconcile(db:any,row:AnyRecord,allowCapture:boolean,expectedCaptu
   return await rpc(db,"pg_paypal_apply",evidence);
 }
 async function start(db:any,userId:string,body:AnyRecord){
+  if(!cfg||(cfg.mode==="live"&&body.terms_version!==cfg.termsVersion))throw Error("Terms mismatch");
   const row=await rpc(db,"pg_paypal_begin",{actor:userId,method_choice:body.choice,accepted_terms:body.terms_version});
+  if(row.mode!==cfg.mode)throw Error("Order environment mismatch");
   let order:AnyRecord;
   if(!row.order_id){
     const created=await paypal("/v2/checkout/orders","POST",orderBody(row,cfg),row.id+"-c");
@@ -74,14 +76,14 @@ async function start(db:any,userId:string,body:AnyRecord){
     Object.assign(row,bound);
     // The creation response may have the approval link even if the GET response does not.
     if(["CREATED","PAYER_ACTION_REQUIRED","SAVED"].includes(order.status)){
-      const approval=approvalUrl(created)??approvalUrl(order);
+      const approval=approvalUrl(created,cfg)??approvalUrl(order,cfg);
       if(approval)return {...publicOrder(row),approval_url:approval};
     }
   }else{
     order=await paypal(orderPath(row.order_id));checkOrder(order,row,cfg);
   }
   if(["CREATED","PAYER_ACTION_REQUIRED","SAVED"].includes(order.status)&&row.state==="open"){
-    const approval=approvalUrl(order);
+    const approval=approvalUrl(order,cfg);
     if(approval)return {...publicOrder(row),approval_url:approval};
   }
   if(order.status==="VOIDED"&&row.state==="open")return publicOrder(await rpc(db,"pg_paypal_abandon",{checkout:row.id,provider_order:row.order_id}));
@@ -92,10 +94,10 @@ async function webhook(req:Request,db:any){
   const raw=await req.text();
   if(raw.length>256000)return json({error:"Too large"},413);
   let event:AnyRecord,verification:AnyRecord;
-  try{event=JSON.parse(raw);verification=webhookVerification(req.headers,event,cfg!.webhook);}catch{return json({error:"Invalid signature fields"},400);}
+  try{event=JSON.parse(raw);verification=webhookVerification(req.headers,event,cfg!.webhook,cfg!);}catch{return json({error:"Invalid signature fields"},400);}
   const verified=await paypal("/v1/notifications/verify-webhook-signature","POST",verification);
   if(verified.verification_status!=="SUCCESS")return json({error:"Invalid signature"},401);
-  const ref=eventReferences(event);
+  const ref=eventReferences(event,cfg!);
   if(!ref)return json({received:true});
   // No webhook payload alone grants an entitlement: resolve our private order and query PayPal.
   let row=ref.orderId?await findOrder(db,"order_id",ref.orderId):null;
@@ -115,7 +117,7 @@ async function webhook(req:Request,db:any){
   return json({received:true});
 }
 Deno.serve(async req=>{
-  // Sandbox-only compile-time and environment gate. Never accept live credentials in this release.
+  // Explicit environment and approval gate. Sandbox and Live use separate projects and credentials.
   if(!cfg)return json({error:"Checkout no configurado"},503);
   const isWebhook=new URL(req.url).pathname.endsWith("/webhook");
   if(!isWebhook&&req.headers.get("origin")&&req.headers.get("origin")!==cfg.origin)return json({error:"Origen no permitido"},403);

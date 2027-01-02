@@ -1,0 +1,4 @@
+const assert=require('node:assert/strict'),{gradeStats}=require('../pg-omr.js');
+const rows=[0,5,5,5,5,5,5,10].map((Nota,i)=>({Nota,Estado:'Corregido',Nombre:'Ficción '+i}));
+rows.push({Nota:2,Estado:'Revisar marcas'},{Nota:null,Estado:'Sin hoja recibida'},{Nota:10,Estado:'Identificador duplicado'});
+const s=gradeStats(rows);assert.equal(s.n,8);assert.equal(s.pending,3);assert.equal(s.passed.length,7);assert.equal(s.failed.length,1);assert.deepEqual(s.low.map(r=>r.Nota),[0]);assert.deepEqual(s.high.map(r=>r.Nota),[10]);assert.equal(s.mean,5);assert.equal(s.median,5);assert.equal(gradeStats(rows.slice(0,3)).low.length,0);assert.equal(gradeStats([{Nota:null,Estado:'Revisar marcas'}]).n,0);assert.equal(gradeStats([{Nota:5,Estado:'Corregido'}]).passed.length,1);console.log('PASS: pass/fail threshold, only finalized grades, high and low outliers, tiny sample, empty set.');

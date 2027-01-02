@@ -20,7 +20,14 @@ Deno.serve(async req=>{
     const {data:admin,error:adminErr}=await db.from("pmq_admins").select("user_id").eq("user_id",user.id).maybeSingle();assert(adminErr);
     const raw=await req.text();if(raw.length>16000)return json({error:"Solicitud demasiado grande"},413);
     const body=JSON.parse(raw);const action=body.action;
-    const trialEnabled=Deno.env.get("PG_DEPLOYMENT_ENV")==="staging";
+    const deployment=Deno.env.get("PG_DEPLOYMENT_ENV"),projectRef=Deno.env.get("PG_PRODUCTION_PROJECT_REF");
+    const production=deployment==="production"&&/^[a-z0-9]{20}$/.test(projectRef||"")&&projectRef!=="amvjjuebhcwojiqxxdwv"&&url==="https://"+projectRef+".supabase.co"&&!new URL(origin).hostname.includes("staging");
+    const staging=deployment==="staging";
+    if(!staging&&!production)return json({error:"Environment not configured"},503);
+    const trialEnabled=staging||production;
+    const mode=production?"live":"sandbox",prefix=production?"PAYPAL_LIVE_":"PAYPAL_",settingsColumn=production?"live_enabled":"sandbox_enabled";
+    const liveTerms=Deno.env.get("PG_LIVE_TERMS_VERSION")||"";
+    const checkoutReady=Deno.env.get("PG_PAYPAL_ENABLED")==="true"&&Deno.env.get("PG_PAYPAL_MODE")===mode&&!!Deno.env.get("PG_APP_URL")&&!!Deno.env.get(prefix+"CLIENT_ID")&&!!Deno.env.get(prefix+"CLIENT_SECRET")&&!!Deno.env.get(prefix+"MERCHANT_ID")&&!!Deno.env.get(prefix+"WEBHOOK_ID")&&(!production||(Deno.env.get("PG_LIVE_APPROVED")==="true"&&/^live-[a-zA-Z0-9._-]{3,100}$/.test(liveTerms)));
     if(action==="reserve_correction"){
       if(!trialEnabled)return json({error:"Corrección no configurada en este entorno"},503);
       if(!uuid.test(String(body.batch_id))||!Number.isInteger(body.pages)||body.pages<1||body.pages>10000)return json({error:"Lote no válido"},400);
@@ -33,21 +40,21 @@ Deno.serve(async req=>{
       const {data:commercial,error:ce}=await db.from("pg_commercial").select("enabled,terms_version").eq("singleton",true).single();assert(ce);
       const {data:plans,error:pe}=await db.from("pg_plans").select("code,seats,price_cents,months,approved");assert(pe);
       const {data:payments,error:payErr}=await db.from("pg_payments").select("id,plan,method,state,created_at").eq("user_id",user.id).order("created_at",{ascending:false}).limit(25);assert(payErr);
-      const beta=Deno.env.get("PG_BETA_ENABLED")==="true";
+      const beta=staging&&Deno.env.get("PG_BETA_ENABLED")==="true";
       let trial={enabled:false,remaining:0,limit:30};
       if(trialEnabled){const {data:usage,error:ue}=await db.from("pg_trial_usage").select("used").eq("user_id",user.id).maybeSingle();assert(ue);trial={enabled:true,remaining:30-(usage?.used??0),limit:30};}
-      let checkout={enabled:false,mode:"sandbox",latest:null as unknown};
-      if(Deno.env.get("PG_PAYPAL_ENABLED")==="true"&&Deno.env.get("PG_PAYPAL_MODE")==="sandbox"&&Deno.env.get("PG_DEPLOYMENT_ENV")==="staging"&&Deno.env.get("PG_APP_URL")&&Deno.env.get("PAYPAL_CLIENT_ID")&&Deno.env.get("PAYPAL_CLIENT_SECRET")&&Deno.env.get("PAYPAL_MERCHANT_ID")&&Deno.env.get("PAYPAL_WEBHOOK_ID")){
-        const {data:settings,error:se}=await db.from("pg_paypal_settings").select("sandbox_enabled").eq("singleton",true).maybeSingle();
-        if(!se&&settings?.sandbox_enabled){
-          const {data:orders,error:oe}=await db.from("pg_paypal_orders").select("state,order_id,choice,amount_cents,currency,months").eq("user_id",user.id).order("created_at",{ascending:false}).limit(1);
-          if(!oe)checkout={enabled:true,mode:"sandbox",latest:orders?.[0]??null};
+      let checkout={enabled:false,ready:false,mode,latest:null as unknown};
+      if(checkoutReady){
+        const {data:settings,error:se}=await db.from("pg_paypal_settings").select(settingsColumn).eq("singleton",true).maybeSingle();
+        if(!se&&settings){
+          const {data:orders,error:oe}=await db.from("pg_paypal_orders").select("state,order_id,choice,amount_cents,currency,months").eq("user_id",user.id).eq("mode",mode).order("created_at",{ascending:false}).limit(1);
+          if(!oe)checkout={enabled:!!(settings as Record<string,unknown>)[settingsColumn]&&(!production||commercial?.terms_version===liveTerms),ready:true,mode,latest:orders?.[0]??null};
         }
       }
       return json({allowed:!!admin||!!seats?.length||beta||trial.enabled,admin:!!admin,pro:!!admin||!!seats?.length,beta,trial,licenses:seats??[],commercial,plans,payments,checkout});
     }
     if(action==="request_payment"){
-      if(Deno.env.get("PG_PAYPAL_ENABLED")==="true"&&Deno.env.get("PG_DEPLOYMENT_ENV")==="staging")return json({error:"Usa el checkout de prueba."},409);
+      if(checkoutReady||production)return json({error:"Usa el checkout autorizado."},409);
       const {data,error}=await db.rpc("pg_act",{actor:user.id,operation:action,args:{plan:body.plan,method:body.method,terms_version:body.terms_version}});
       if(error)return json({error:"Solicitud no disponible o ya pendiente."},400);
       return json(data);
