@@ -1,6 +1,17 @@
 name: Deploy ProfGrader staging
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/profgrader-staging.yml'
+      - 'scripts/build-staging.mjs'
+      - 'scripts/ensure-staging-project.mjs'
+      - 'index.html'
+      - 'legal.html'
+      - '*.js'
+      - '*.css'
+      - 'tests/**'
 permissions:
   contents: read
 concurrency:
