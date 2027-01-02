@@ -28,11 +28,11 @@ export function configFrom(env){
  }catch{return null;}
 }
 export function orderBody(row,cfg){
- if(!uuid(row?.id)||row.amount_cents!==PRICE||row.currency!==CURRENCY||row.months!==MONTHS||row.plan!==PLAN||row.mode!==cfg.mode||!['paypal','card'].includes(row.choice)||!providerId(cfg.merchant))throw Error('Invalid checkout record');
+ if(!uuid(row?.id)||row.amount_cents!==PRICE||row.currency!==CURRENCY||row.months!==MONTHS&&row.months!==null||row.plan!==PLAN||row.mode!==cfg.mode||!['paypal','card'].includes(row.choice)||!providerId(cfg.merchant))throw Error('Invalid checkout record');
  const back=new URL(cfg.appUrl),cancel=new URL(cfg.appUrl);
  back.searchParams.set('pg_payment','return');cancel.searchParams.set('pg_payment','cancel');
  // BILLING requests the card/guest experience; PayPal decides actual eligibility.
- return {intent:'CAPTURE',purchase_units:[{reference_id:'advanced-pro',custom_id:row.id,description:'ProfGrader Advanced Pro - 12 meses (sin renovacion automatica)',amount:{currency_code:CURRENCY,value:'196.00'},payee:{merchant_id:cfg.merchant}}],
+ return {intent:'CAPTURE',purchase_units:[{reference_id:'advanced-pro',custom_id:row.id,description:row.months===null?'ProfGrader Advanced Pro - acceso vitalicio, pago unico':'ProfGrader Advanced Pro - 12 meses (sin renovacion automatica)',amount:{currency_code:CURRENCY,value:'196.00'},payee:{merchant_id:cfg.merchant}}],
   payment_source:{paypal:{experience_context:{brand_name:'ProfGrader',shipping_preference:'NO_SHIPPING',landing_page:row.choice==='card'?'BILLING':'LOGIN',user_action:'PAY_NOW',return_url:back.href,cancel_url:cancel.href}}}};
 }
 export function checkOrder(order,row,cfg){
@@ -86,5 +86,5 @@ export function webhookVerification(headers,event,webhook,cfg={mode:'sandbox'}){
  return body;
 }
 export function publicOrder(row){
- return {state:row.state,order_id:row.order_id,choice:row.choice,amount_cents:row.amount_cents,currency:row.currency,months:row.months};
+ return {state:row.state,order_id:row.order_id,choice:row.choice,amount_cents:row.amount_cents,currency:row.currency,months:row.months,lifetime:row.months===null};
 }

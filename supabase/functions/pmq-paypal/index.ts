@@ -64,7 +64,7 @@ async function reconcile(db:any,row:AnyRecord,allowCapture:boolean,expectedCaptu
 async function start(db:any,userId:string,body:AnyRecord){
   if(!cfg||(cfg.mode==="live"&&body.terms_version!==cfg.termsVersion))throw Error("Terms mismatch");
   const row=await rpc(db,"pg_paypal_begin",{actor:userId,method_choice:body.choice,accepted_terms:body.terms_version});
-  if(row.mode!==cfg.mode)throw Error("Order environment mismatch");
+  if(row.mode!==cfg.mode||row.months!==null)throw Error("Order environment or lifetime offer mismatch");
   let order:AnyRecord;
   if(!row.order_id){
     const created=await paypal("/v2/checkout/orders","POST",orderBody(row,cfg),row.id+"-c");
@@ -135,7 +135,7 @@ Deno.serve(async req=>{
     const raw=await req.text();if(raw.length>8192)return json({error:"Solicitud demasiado grande"},413);
     const body=JSON.parse(raw);
     if(body.action==="start"){
-      return json({error:"El pago único de acceso vitalicio aún no está habilitado."},503);
+      if(typeof body.terms_version!=="string"||!(cfg.mode==="live"?/^live-lifetime-[a-zA-Z0-9._-]{1,100}$/:/^sandbox-lifetime-[a-zA-Z0-9._-]{1,100}$/).test(body.terms_version))return json({error:"Condiciones del acceso vitalicio requeridas."},503);
       if(!["paypal","card"].includes(body.choice)||typeof body.terms_version!=="string"||body.terms_version.length>200)return json({error:"Solicitud no válida"},400);
       return json(await start(db,user.id,body));
     }

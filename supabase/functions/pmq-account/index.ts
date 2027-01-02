@@ -62,15 +62,15 @@ Deno.serve(async req=>{
       const beta=staging&&Deno.env.get("PG_BETA_ENABLED")==="true";
       let trial={enabled:false,remaining:0,limit:30,generatedRemaining:0,cardRequired:production};
       if(trialEnabled){const {data:usage,error:ue}=await db.from("pg_trial_usage").select("used").eq("user_id",user.id).maybeSingle();assert(ue);const {data:g,error:ge}=await db.from("pg_generation_usage").select("used").eq("user_id",user.id).maybeSingle();assert(ge);trial={enabled:true,remaining:30-(usage?.used??0),limit:30,generatedRemaining:30-(g?.used??0),cardRequired:false};}
-      let checkout={enabled:false,ready:false,mode,latest:null as unknown};
+      let checkout={enabled:false,ready:false,mode,lifetime:false,latest:null as unknown};
       if(checkoutReady){
         const {data:settings,error:se}=await db.from("pg_paypal_settings").select(settingsColumn).eq("singleton",true).maybeSingle();
         if(!se&&settings){
           const {data:orders,error:oe}=await db.from("pg_paypal_orders").select("state,order_id,choice,amount_cents,currency,months").eq("user_id",user.id).eq("mode",mode).order("created_at",{ascending:false}).limit(1);
-          if(!oe)checkout={enabled:!!(settings as Record<string,unknown>)[settingsColumn]&&(!production||commercial?.terms_version===liveTerms),ready:true,mode,latest:orders?.[0]??null};
+          if(!oe){const individual=plans?.find(p=>p.code==="individual");const lifetime=individual?.months===null&&(production?/^live-lifetime-[a-zA-Z0-9._-]{1,100}$/:/^sandbox-lifetime-[a-zA-Z0-9._-]{1,100}$/).test(commercial?.terms_version??"");checkout={enabled:lifetime&&!!individual?.approved&&!!commercial?.enabled&&!!(settings as Record<string,unknown>)[settingsColumn]&&(!production||commercial?.terms_version===liveTerms),ready:true,mode,lifetime,latest:orders?.[0]??null};}
         }
       }
-      checkout.enabled=false;return json({inviteEnabled,offer:"lifetime",allowed:!!admin||!!seats?.length||beta||trial.enabled,admin:!!admin,pro:!!admin||!!seats?.length,beta,trial,licenses:seats??[],commercial,plans,payments,checkout});
+      return json({inviteEnabled,offer:"lifetime",allowed:!!admin||!!seats?.length||beta||trial.enabled,admin:!!admin,pro:!!admin||!!seats?.length,beta,trial,licenses:seats??[],commercial,plans,payments,checkout});
     }
     if(action==="request_payment"){
       return json({error:"El pago único de acceso vitalicio aún no está habilitado."},503);

@@ -6,14 +6,14 @@ import {stripTypeScriptTypes} from 'node:module';
 import {configFrom,orderBody,checkOrder,approvalUrl,captureEvidence,eventReferences,webhookVerification} from '../supabase/functions/pmq-paypal/core.mjs';
 const isLive=process.env.PG_TEST_LIVE==='1';
 const mode=isLive?'live':'sandbox',origin=isLive?'https://profgrader.example':'https://staging.profgrader.example',appUrl=origin+'/';
-const merchant='MERCHANT123',terms=isLive?'live-test-v1':'sandbox-test',apiHost=isLive?'api-m.paypal.com':'api-m.sandbox.paypal.com',approvalHost=isLive?'www.paypal.com':'www.sandbox.paypal.com',certHost=isLive?'api.paypal.com':'api.sandbox.paypal.com';
+const merchant='MERCHANT123',terms=isLive?'live-lifetime-test':'sandbox-lifetime-test',apiHost=isLive?'api-m.paypal.com':'api-m.sandbox.paypal.com',approvalHost=isLive?'www.paypal.com':'www.sandbox.paypal.com',certHost=isLive?'api.paypal.com':'api.sandbox.paypal.com';
 const env={PG_PAYPAL_ENABLED:'true',PG_PAYPAL_MODE:mode,PG_DEPLOYMENT_ENV:isLive?'production':'staging',PG_APP_ORIGIN:origin,PG_APP_URL:appUrl,SUPABASE_URL:isLive?'https://testingproduction123.supabase.co':'https://test.example',SUPABASE_SERVICE_ROLE_KEY:'fake-role'};
 Object.assign(env,isLive?{PG_LIVE_APPROVED:'true',PG_LIVE_TERMS_VERSION:terms,PG_PRODUCTION_PROJECT_REF:'testingproduction123',PAYPAL_LIVE_CLIENT_ID:'fake-client',PAYPAL_LIVE_CLIENT_SECRET:'fake-secret',PAYPAL_LIVE_MERCHANT_ID:merchant,PAYPAL_LIVE_WEBHOOK_ID:'fake-webhook'}:{PAYPAL_CLIENT_ID:'fake-client',PAYPAL_CLIENT_SECRET:'fake-secret',PAYPAL_MERCHANT_ID:merchant,PAYPAL_WEBHOOK_ID:'fake-webhook'});
 const cfg=configFrom(k=>env[k]);assert(cfg);assert.equal(cfg.mode,mode);assert.equal(new URL(cfg.base).hostname,apiHost);
 for(const [key,val] of [['PG_PAYPAL_MODE',isLive?'sandbox':'live'],['PG_DEPLOYMENT_ENV',isLive?'staging':'production'],['PG_PAYPAL_ENABLED','false'],[isLive?'PAYPAL_LIVE_CLIENT_SECRET':'PAYPAL_CLIENT_SECRET',''],['PG_APP_ORIGIN','https://foo.github.io'],['PG_APP_URL','https://other.example/']])
  assert.equal(configFrom(k=>k===key?val:env[k]),null);
 if(isLive)for(const [key,val] of [['PG_LIVE_APPROVED','false'],['PG_LIVE_TERMS_VERSION','sandbox-test'],['PG_PRODUCTION_PROJECT_REF','amvjjuebhcwojiqxxdwv'],['SUPABASE_URL','https://amvjjuebhcwojiqxxdwv.supabase.co'],['PG_APP_ORIGIN','https://staging.profgrader.example']])assert.equal(configFrom(k=>k===key?val:env[k]),null);
-const r={id:'11111111-1111-4111-8111-111111111111',user_id:'u1',plan:'individual',choice:'card',amount_cents:19600,currency:'EUR',months:12,mode,state:'open',order_id:'ORDER123',capture_id:null};
+const r={id:'11111111-1111-4111-8111-111111111111',user_id:'u1',plan:'individual',choice:'card',amount_cents:19600,currency:'EUR',months:null,mode,state:'open',order_id:'ORDER123',capture_id:null};
 const body=orderBody(r,cfg);assert.equal(body.purchase_units[0].amount.value,'196.00');assert.equal(body.payment_source.paypal.experience_context.landing_page,'BILLING');
 assert.equal(orderBody({...r,choice:'paypal'},cfg).payment_source.paypal.experience_context.landing_page,'LOGIN');
 assert.throws(()=>orderBody({...r,amount_cents:1},cfg));
@@ -81,12 +81,10 @@ await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(cod
 assert(handler);
 const req=async (body,token='u1',extra={})=>{const res=await handler(new Request(origin+'/functions/v1/pmq-paypal',{method:'POST',headers:{origin,authorization:'Bearer '+token,'content-type':'application/json',...extra},body:JSON.stringify(body)}));return {status:res.status,data:await res.json()};};
 const wh=async (event,sig='VALID')=>{const res=await handler(new Request(origin+'/functions/v1/pmq-paypal/webhook',{method:'POST',headers:{'content-type':'application/json','paypal-auth-algo':'SHA256withRSA','paypal-cert-url':'https://'+certHost+'/v1/notifications/certs/TEST','paypal-transmission-id':'transmission-id','paypal-transmission-sig':sig,'paypal-transmission-time':'2027-01-02T00:00:00Z'},body:JSON.stringify({id:'EVENTID',...event})}));return res.status;};
-// Assert the deployed handler refuses every obsolete annual checkout. Historical
-// settlement regression below uses a synthetic, in-memory-only legacy handler.
-assert.equal((await req({action:'start',choice:'card',terms_version:terms})).status,503);
-assert.equal(createCalls,0);console.log('PASS: new annual purchases locked in this release');
-const guard='return json({error:"El pago único de acceso vitalicio aún no está habilitado."},503);';
-assert(code.includes(guard));await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(code.replace(guard,''))).toString('base64'));
+assert.equal((await req({action:'start',choice:'card',terms_version:isLive?'live-old-v1':'sandbox-old-v1'})).status,503);
+assert.equal(createCalls,0);assert.match(body.purchase_units[0].description,/vitalicio/);
+assert.match(orderBody({...r,months:12},cfg).purchase_units[0].description,/12 meses/);
+console.log('PASS: new annual purchases rejected; lifetime purchase description and legacy evidence preserved');
 try{
  assert.equal((await req({action:'start',choice:'card',terms_version:terms},'bad')).status,401);
  assert.equal((await req({action:'start',choice:'card',terms_version:'wrong'})).status,503);
