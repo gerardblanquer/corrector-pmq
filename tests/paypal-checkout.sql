@@ -15,7 +15,7 @@ begin
   update public.pg_paypal_settings set sandbox_enabled=false;
   blocked:=false;begin perform public.pg_paypal_begin(a,'card','sandbox-test');exception when others then blocked:=true;end;if not blocked then raise exception 'Sandbox disabled accepted';end if;
   update public.pg_paypal_settings set sandbox_enabled=true;
-  update public.pg_commercial set enabled=true,country='SG',terms_version='sandbox-test';
+  update public.pg_commercial set enabled=true,country='ES',terms_version='sandbox-test';
   update public.pg_plans set approved=true where code='individual';
   blocked:=false;begin perform public.pg_paypal_begin(b,'card','sandbox-test');exception when others then blocked:=true;end;if not blocked then raise exception 'Unverified user accepted';end if;
   blocked:=false;begin perform public.pg_paypal_begin(a,'card','wrong-terms');exception when others then blocked:=true;end;if not blocked then raise exception 'Terms bypassed';end if;

@@ -41,7 +41,7 @@ begin
   if not exists(select 1 from public.pg_paypal_settings where singleton and sandbox_enabled) then raise exception 'Sandbox disabled'; end if;
   select * into c from public.pg_commercial where singleton;
   select * into p from public.pg_plans where code='individual';
-  if not coalesce(c.enabled,false) or c.country is distinct from 'SG' or c.terms_version is null or accepted_terms is distinct from c.terms_version
+  if not coalesce(c.enabled,false) or (c.country is null or c.country not in ('ES','SG')) or c.terms_version is null or accepted_terms is distinct from c.terms_version
     or not coalesce(p.approved,false) or p.price_cents<>19600 or p.months is distinct from 12 or p.seats<>1 then raise exception 'Plan or terms not approved'; end if;
   perform pg_advisory_xact_lock(hashtextextended(actor::text,0));
   select * into o from public.pg_paypal_orders where user_id=actor and state in ('creating','open','pending') for update;
@@ -80,7 +80,7 @@ declare o public.pg_paypal_orders%rowtype;
 begin
   select * into o from public.pg_paypal_orders where id=checkout and order_id=provider_order for update;
   if o.id is null or o.state not in ('open','pending') then raise exception 'Order not capturable'; end if;
-  if not exists(select 1 from public.pg_paypal_settings where singleton and sandbox_enabled) or not exists(select 1 from public.pg_commercial where singleton and enabled and country='SG') then raise exception 'Sandbox disabled'; end if;
+  if not exists(select 1 from public.pg_paypal_settings where singleton and sandbox_enabled) or not exists(select 1 from public.pg_commercial where singleton and enabled and country in ('ES','SG')) then raise exception 'Sandbox disabled'; end if;
   update public.pg_paypal_orders set state='pending',updated_at=now() where id=checkout returning * into o;
   return to_jsonb(o);
 end;
