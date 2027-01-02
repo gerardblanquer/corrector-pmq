@@ -18,13 +18,24 @@ Deno.serve(async req=>{
     const {data:{user},error:authError}=await db.auth.getUser(token);
     if(authError||!user||!user.email_confirmed_at)return json({error:"Verified account required"},401);
     const {data:admin,error:adminErr}=await db.from("pmq_admins").select("user_id").eq("user_id",user.id).maybeSingle();assert(adminErr);
-    const body=await req.json();const action=body.action;
+    const raw=await req.text();if(raw.length>16000)return json({error:"Solicitud demasiado grande"},413);
+    const body=JSON.parse(raw);const action=body.action;
+    const trialEnabled=Deno.env.get("PG_DEPLOYMENT_ENV")==="staging";
+    if(action==="reserve_correction"){
+      if(!trialEnabled)return json({error:"Corrección no configurada en este entorno"},503);
+      if(!uuid.test(String(body.batch_id))||!Number.isInteger(body.pages)||body.pages<1||body.pages>10000)return json({error:"Lote no válido"},400);
+      const {data,error}=await db.rpc("pg_trial_reserve",{actor:user.id,batch:body.batch_id,sheets:body.pages});
+      if(error||!data)return json({error:"No se pudo reservar el lote de corrección"},503);
+      return json(data);
+    }
     if(action==="status"){
       const {data:seats,error}=await db.from("pg_seats").select("pg_licenses!inner(id,plan,valid_until,revoked_at)").eq("user_id",user.id).is("revoked_at",null).is("pg_licenses.revoked_at",null).gt("pg_licenses.valid_until",new Date().toISOString());assert(error);
       const {data:commercial,error:ce}=await db.from("pg_commercial").select("enabled,terms_version").eq("singleton",true).single();assert(ce);
       const {data:plans,error:pe}=await db.from("pg_plans").select("code,seats,price_cents,months,approved");assert(pe);
       const {data:payments,error:payErr}=await db.from("pg_payments").select("id,plan,method,state,created_at").eq("user_id",user.id).order("created_at",{ascending:false}).limit(25);assert(payErr);
       const beta=Deno.env.get("PG_BETA_ENABLED")==="true";
+      let trial={enabled:false,remaining:0,limit:30};
+      if(trialEnabled){const {data:usage,error:ue}=await db.from("pg_trial_usage").select("used").eq("user_id",user.id).maybeSingle();assert(ue);trial={enabled:true,remaining:30-(usage?.used??0),limit:30};}
       let checkout={enabled:false,mode:"sandbox",latest:null as unknown};
       if(Deno.env.get("PG_PAYPAL_ENABLED")==="true"&&Deno.env.get("PG_PAYPAL_MODE")==="sandbox"&&Deno.env.get("PG_DEPLOYMENT_ENV")==="staging"&&Deno.env.get("PG_APP_URL")&&Deno.env.get("PAYPAL_CLIENT_ID")&&Deno.env.get("PAYPAL_CLIENT_SECRET")&&Deno.env.get("PAYPAL_MERCHANT_ID")&&Deno.env.get("PAYPAL_WEBHOOK_ID")){
         const {data:settings,error:se}=await db.from("pg_paypal_settings").select("sandbox_enabled").eq("singleton",true).maybeSingle();
@@ -33,7 +44,7 @@ Deno.serve(async req=>{
           if(!oe)checkout={enabled:true,mode:"sandbox",latest:orders?.[0]??null};
         }
       }
-      return json({allowed:!!admin||!!seats?.length||beta,admin:!!admin,pro:!!admin||!!seats?.length,beta,licenses:seats??[],commercial,plans,payments,checkout});
+      return json({allowed:!!admin||!!seats?.length||beta||trial.enabled,admin:!!admin,pro:!!admin||!!seats?.length,beta,trial,licenses:seats??[],commercial,plans,payments,checkout});
     }
     if(action==="request_payment"){
       if(Deno.env.get("PG_PAYPAL_ENABLED")==="true"&&Deno.env.get("PG_DEPLOYMENT_ENV")==="staging")return json({error:"Usa el checkout de prueba."},409);
