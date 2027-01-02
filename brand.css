@@ -47,3 +47,16 @@ html.reduce-motion *,html.reduce-motion *:before,html.reduce-motion *:after{anim
 #emailSettingsStatus:empty{display:none}
 .email-settings [disabled]{cursor:not-allowed;opacity:.65}
 @media(max-width:580px){.email-form-row,.email-pending{flex-direction:column;align-items:stretch}.email-form-row button,.email-pending button{width:100%}.email-identity{max-width:55%}}
+
+/* PayPal hosted checkout: no card details in ProfGrader. */
+.checkout-v3 .checkout-renewal{margin:0 0 12px;font-size:13px}
+.checkout-v3 .checkout-assurance{padding:10px 12px;background:#edf6f1;border-radius:9px;color:#37685d;font-size:13px;margin:10px 0 18px}
+.checkout-v3 h4{margin:0 0 10px;font-size:14px;color:#233c35}
+.checkout-v3 .payment-choices button{min-height:64px;align-items:center;text-align:left;gap:12px}
+.checkout-v3 .payment-choices button>span:first-child{display:flex;flex-direction:column;gap:4px;white-space:normal}
+.checkout-v3 .payment-choices small{font-size:12px;color:#647875;font-weight:400;line-height:1.35}
+.checkout-actions{display:grid;gap:10px;margin-top:12px}
+.checkout-actions button{margin:0;width:100%}
+.checkout-terms{font-size:13px;line-height:1.5;color:#36564b;margin:0}
+.checkout-terms input{width:auto;accent-color:var(--teal);margin:0 5px 0 0}
+.checkout-notice{margin:0 0 15px;padding:12px 15px;background:#e6f4ee;color:#205d4b;border:1px solid #cfe7da;border-radius:10px;font-size:14px}

@@ -1,0 +1,6 @@
+project_id = "profgrader-sandbox"
+
+# PayPal webhooks have no Supabase JWT. pmq-paypal implements strict authentication
+# on browser actions and independently verifies PayPal webhook signatures.
+[functions.pmq-paypal]
+verify_jwt = false

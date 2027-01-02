@@ -25,9 +25,18 @@ Deno.serve(async req=>{
       const {data:plans,error:pe}=await db.from("pg_plans").select("code,seats,price_cents,months,approved");assert(pe);
       const {data:payments,error:payErr}=await db.from("pg_payments").select("id,plan,method,state,created_at").eq("user_id",user.id).order("created_at",{ascending:false}).limit(25);assert(payErr);
       const beta=Deno.env.get("PG_BETA_ENABLED")==="true";
-      return json({allowed:!!admin||!!seats?.length||beta,admin:!!admin,pro:!!admin||!!seats?.length,beta,licenses:seats??[],commercial,plans,payments});
+      let checkout={enabled:false,mode:"sandbox",latest:null as unknown};
+      if(Deno.env.get("PG_PAYPAL_ENABLED")==="true"&&Deno.env.get("PG_PAYPAL_MODE")==="sandbox"&&Deno.env.get("PG_DEPLOYMENT_ENV")==="staging"&&Deno.env.get("PG_APP_URL")&&Deno.env.get("PAYPAL_CLIENT_ID")&&Deno.env.get("PAYPAL_CLIENT_SECRET")&&Deno.env.get("PAYPAL_MERCHANT_ID")&&Deno.env.get("PAYPAL_WEBHOOK_ID")){
+        const {data:settings,error:se}=await db.from("pg_paypal_settings").select("sandbox_enabled").eq("singleton",true).maybeSingle();
+        if(!se&&settings?.sandbox_enabled){
+          const {data:orders,error:oe}=await db.from("pg_paypal_orders").select("state,order_id,choice,amount_cents,currency,months").eq("user_id",user.id).order("created_at",{ascending:false}).limit(1);
+          if(!oe)checkout={enabled:true,mode:"sandbox",latest:orders?.[0]??null};
+        }
+      }
+      return json({allowed:!!admin||!!seats?.length||beta,admin:!!admin,pro:!!admin||!!seats?.length,beta,licenses:seats??[],commercial,plans,payments,checkout});
     }
     if(action==="request_payment"){
+      if(Deno.env.get("PG_PAYPAL_ENABLED")==="true"&&Deno.env.get("PG_DEPLOYMENT_ENV")==="staging")return json({error:"Usa el checkout de prueba."},409);
       const {data,error}=await db.rpc("pg_act",{actor:user.id,operation:action,args:{plan:body.plan,method:body.method,terms_version:body.terms_version}});
       if(error)return json({error:"Solicitud no disponible o ya pendiente."},400);
       return json(data);

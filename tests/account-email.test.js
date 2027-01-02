@@ -18,10 +18,10 @@ class Element{
  checkValidity(){return !this.value||/^[^\s@]+@[^\s@]+$/.test(this.value);}
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
-async function setup({demo=false,verified=true,withSession=true,allowed=true,resendError=false}={}){
+async function setup({demo=false,verified=true,withSession=true,allowed=true,resendError=false,checkout=false}={}){
  const elements=new Map(ids.map(id=>[id,new Element()])),get=id=>{assert(elements.has(id),'Unknown DOM element '+id);return elements.get(id);};
  let user=withSession?{id:'test-user-1',email:'old@example.test',email_confirmed_at:verified?'2027-01-02T00:00:00Z':null,user_metadata:{full_name:'Test Teacher'}}:null;
- let callback,now=1000000,timers=[],sdkCalls=0,reloaded=false;
+ let callback,now=1000000,timers=[],sdkCalls=0,reloaded=false,assigned=null;
  const calls=[],session=()=>user?{user:{...user}}:null;
  const sdk={
   auth:{
@@ -34,26 +34,30 @@ async function setup({demo=false,verified=true,withSession=true,allowed=true,res
    signOut:async()=>{calls.push(['signOut']);user=null;},
    resetPasswordForEmail:async(email,options)=>{calls.push(['resetPasswordForEmail',email,options]);return{error:null};}
   },
-  functions:{invoke:async(name,options)=>{calls.push(['invoke',name,options]);return{data:{allowed,admin:false,pro:false,plans:[]},error:null};}}
+  functions:{invoke:async(name,options)=>{calls.push(['invoke',name,options]);if(name==='pmq-paypal')return{data:{state:'open',order_id:'TESTORDER',approval_url:'https://www.sandbox.paypal.com/checkoutnow?token=TESTORDER'},error:null};return{data:{allowed,admin:false,pro:false,plans:checkout?[{code:'individual',price_cents:19600,months:12,seats:1,approved:true}]:[],checkout:{enabled:checkout,mode:'sandbox'},commercial:{enabled:checkout,terms_version:'sandbox-test'}},error:null};}}
  };
  const hostname=demo?'gerardblanquer.github.io':'profgrader.example.test';
- const location={hostname,origin:'https://'+hostname,pathname:demo?'/corrector-pmq/':'/',reload(){reloaded=true;}};
+ const location={hostname,origin:'https://'+hostname,pathname:demo?'/corrector-pmq/':'/',reload(){reloaded=true;},assign(url){assigned=url;}};
  const window={PMQ_CONFIG:{url:'https://test.supabase.co',anonKey:'test-only'},supabase:{createClient(){sdkCalls++;return sdk;}},addEventListener(){}};
  const storage=new Map();
  const document={getElementById:get,createElement:()=>new Element(),createTextNode:t=>t,addEventListener(){},hidden:false};
  class FakeDate extends Date{static now(){return now;}}
- const ctx={window,supabase:window.supabase,location,document,sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},Date:FakeDate,setTimeout:(fn,delay=0)=>{timers.push({fn,at:now+delay});},setInterval(){},matchMedia:()=>({matches:false}),console,Option:class{},confirm:()=>true};
+ const ctx={window,supabase:window.supabase,location,document,URL,sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},Date:FakeDate,setTimeout:(fn,delay=0)=>{timers.push({fn,at:now+delay});},setInterval(){},matchMedia:()=>({matches:false}),console,Option:class{},confirm:()=>true};
  vm.runInNewContext(source,ctx,{filename:'accounts-v2.js'});await flush();
  function advance(ms){now+=ms;const due=timers.filter(t=>t.at<=now);timers=timers.filter(t=>t.at>now);for(const t of due)t.fn();}
  async function emit(event){callback(event);advance(0);await flush();}
- return {get,calls,advance,emit,confirmEmail:email=>{user={...user,email,new_email:undefined,email_confirmed_at:'2027-01-02T01:00:00Z'};},sdkCalls:()=>sdkCalls,reloaded:()=>reloaded,origin:location.origin+location.pathname};
+ return {get,calls,advance,emit,confirmEmail:email=>{user={...user,email,new_email:undefined,email_confirmed_at:'2027-01-02T01:00:00Z'};},sdkCalls:()=>sdkCalls,reloaded:()=>reloaded,assigned:()=>assigned,origin:location.origin+location.pathname};
 }
 const submit=async t=>t.get('settingsEmailForm').onsubmit({preventDefault(){}});
 const api=(t,name)=>t.calls.filter(c=>c[0]===name);
 (async()=>{
  const demo=await setup({demo:true});
  assert.equal(demo.sdkCalls(),0,'github.io must not initialize a configured Auth SDK');
- demo.get('demo').onclick();demo.get('free').onclick();
+ demo.get('demo').onclick();
+ demo.get('loginPlans').children[0].children.find(x=>x.textContent==='Elegir Advanced Pro').onclick();
+ const demoPay=demo.get('loginPayment').children[0].children.find(x=>x.className==='checkout-actions').children.find(x=>x.textContent==='Checkout no disponible todavía');
+ assert.equal(demoPay.disabled,true);await demoPay.onclick();
+ demo.get('free').onclick();
  assert.equal(demo.get('settingsNewEmail').disabled,true);
  assert.equal(demo.get('settingsSendEmail').disabled,true);
  assert.equal(demo.get('settingsEmailState').textContent,'No disponible en beta');
@@ -107,5 +111,15 @@ const api=(t,name)=>t.calls.filter(c=>c[0]===name);
  console.log('PASS: validated change, retained old address, trusted pending resend, confirmation refresh and logout');
  const denied=await setup({allowed:false});assert.equal(denied.get('workspace').hidden,true);await submit(denied);assert.equal(api(denied,'updateUser').length,0);
  console.log('PASS: unlicensed users cannot enter grading workspace');
- console.log('5 account-flow suites passed (mocked Auth, no real mail)');
+ const pay=await setup({allowed:false,checkout:true});
+ pay.get('loginPlans').children[0].children.find(x=>x.textContent==='Elegir Advanced Pro').onclick();
+ const checkoutPanel=pay.get('loginPayment').children[0],choices=checkoutPanel.children.find(x=>x.className==='payment-choices'),actions=checkoutPanel.children.find(x=>x.className==='checkout-actions');
+ const checkoutButton=actions.children.find(x=>x.textContent==='Continuar a PayPal Sandbox'),accept=actions.children[0].children[0];
+ assert.equal(checkoutButton.disabled,false);await checkoutButton.onclick();
+ assert.equal(pay.calls.filter(c=>c[0]==='invoke'&&c[1]==='pmq-paypal').length,0);
+ choices.children[1].onclick();accept.checked=true;await checkoutButton.onclick();
+ const req=pay.calls.find(c=>c[0]==='invoke'&&c[1]==='pmq-paypal');assert.equal(req[2].body.choice,'card');assert.equal(req[2].body.terms_version,'sandbox-test');
+ assert.equal(pay.assigned(),'https://www.sandbox.paypal.com/checkoutnow?token=TESTORDER');
+ console.log('PASS: checkout preview inert, staging card choice requires terms and redirects only to Sandbox');
+ console.log('6 account/checkout-flow suites passed (mocked Auth/PayPal, no real mail or payments)');
 })().catch(err=>{console.error(err);process.exitCode=1;});
