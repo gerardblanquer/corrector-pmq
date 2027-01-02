@@ -1,0 +1,111 @@
+/* Run: node tests/account-email.test.js
+ * Executes the real account controller with a minimal DOM and mocked Auth.
+ * No accounts, network, or emails are created. Real SMTP tests remain necessary.
+ */
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const root=path.join(__dirname,'..'),source=fs.readFileSync(path.join(root,'accounts-v2.js'),'utf8'),html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);
+assert.equal(new Set(ids).size,ids.length,'DOM IDs must be unique');
+class Element{
+ constructor(){this.hidden=false;this.disabled=false;this.value='';this.textContent='';this.children=[];this.style={};this.checked=false;this.classList={toggle(){},add(){},remove(){}};}
+ replaceChildren(...v){this.children=v;}
+ append(...v){this.children.push(...v);}
+ querySelector(){return this.heading??=new Element();}
+ setAttribute(){}
+ removeAttribute(){}
+ scrollIntoView(){}
+ checkValidity(){return !this.value||/^[^\s@]+@[^\s@]+$/.test(this.value);}
+}
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+async function setup({demo=false,verified=true,withSession=true,allowed=true,resendError=false}={}){
+ const elements=new Map(ids.map(id=>[id,new Element()])),get=id=>{assert(elements.has(id),'Unknown DOM element '+id);return elements.get(id);};
+ let user=withSession?{id:'test-user-1',email:'old@example.test',email_confirmed_at:verified?'2027-01-02T00:00:00Z':null,user_metadata:{full_name:'Test Teacher'}}:null;
+ let callback,now=1000000,timers=[],sdkCalls=0,reloaded=false;
+ const calls=[],session=()=>user?{user:{...user}}:null;
+ const sdk={
+  auth:{
+   getSession:async()=>({data:{session:session()}}),
+   getUser:async()=>({data:{user:user?{...user}:null}}),
+   onAuthStateChange:fn=>{callback=fn;},
+   updateUser:async(data,options)=>{calls.push(['updateUser',data,options]);user={...user,new_email:data.email};return{data:{user:{...user}},error:null};},
+   resend:async data=>{calls.push(['resend',data]);return{error:resendError?{message:'Account does not exist: private error'}:null};},
+   signUp:async data=>{calls.push(['signUp',data]);return{data:{session:null},error:null};},
+   signOut:async()=>{calls.push(['signOut']);user=null;},
+   resetPasswordForEmail:async(email,options)=>{calls.push(['resetPasswordForEmail',email,options]);return{error:null};}
+  },
+  functions:{invoke:async(name,options)=>{calls.push(['invoke',name,options]);return{data:{allowed,admin:false,pro:false,plans:[]},error:null};}}
+ };
+ const hostname=demo?'gerardblanquer.github.io':'profgrader.example.test';
+ const location={hostname,origin:'https://'+hostname,pathname:demo?'/corrector-pmq/':'/',reload(){reloaded=true;}};
+ const window={PMQ_CONFIG:{url:'https://test.supabase.co',anonKey:'test-only'},supabase:{createClient(){sdkCalls++;return sdk;}},addEventListener(){}};
+ const storage=new Map();
+ const document={getElementById:get,createElement:()=>new Element(),createTextNode:t=>t,addEventListener(){},hidden:false};
+ class FakeDate extends Date{static now(){return now;}}
+ const ctx={window,supabase:window.supabase,location,document,sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},Date:FakeDate,setTimeout:(fn,delay=0)=>{timers.push({fn,at:now+delay});},setInterval(){},matchMedia:()=>({matches:false}),console,Option:class{},confirm:()=>true};
+ vm.runInNewContext(source,ctx,{filename:'accounts-v2.js'});await flush();
+ function advance(ms){now+=ms;const due=timers.filter(t=>t.at<=now);timers=timers.filter(t=>t.at>now);for(const t of due)t.fn();}
+ async function emit(event){callback(event);advance(0);await flush();}
+ return {get,calls,advance,emit,confirmEmail:email=>{user={...user,email,new_email:undefined,email_confirmed_at:'2027-01-02T01:00:00Z'};},sdkCalls:()=>sdkCalls,reloaded:()=>reloaded,origin:location.origin+location.pathname};
+}
+const submit=async t=>t.get('settingsEmailForm').onsubmit({preventDefault(){}});
+const api=(t,name)=>t.calls.filter(c=>c[0]===name);
+(async()=>{
+ const demo=await setup({demo:true});
+ assert.equal(demo.sdkCalls(),0,'github.io must not initialize a configured Auth SDK');
+ demo.get('demo').onclick();demo.get('free').onclick();
+ assert.equal(demo.get('settingsNewEmail').disabled,true);
+ assert.equal(demo.get('settingsSendEmail').disabled,true);
+ assert.equal(demo.get('settingsEmailState').textContent,'No disponible en beta');
+ demo.get('settingsNewEmail').value='example@example.test';
+ await submit(demo);await demo.get('settingsResendEmail').onclick();await demo.get('resendSignup').onclick();
+ assert.equal(demo.calls.length,0);
+ console.log('PASS: public beta rejects email operations even with injected test config');
+ const unverified=await setup({verified:false,resendError:true});
+ assert.equal(unverified.get('workspace').hidden,true);
+ assert.equal(api(unverified,'invoke').length,0);
+ unverified.get('email').value='old@example.test';await unverified.get('resendSignup').onclick();
+ assert.equal(api(unverified,'resend')[0][1].type,'signup');
+ assert.equal(api(unverified,'resend')[0][1].options.emailRedirectTo,unverified.origin);
+ assert(!unverified.get('accountStatus').textContent.includes('private error'));
+ await unverified.get('resendSignup').onclick();assert.equal(api(unverified,'resend').length,1);
+ console.log('PASS: unverified session cannot reach workspace, resend generic and throttled');
+ const signup=await setup({withSession:false});
+ signup.get('register').onclick();signup.get('email').value='first@example.test';signup.get('password').value='example-password';
+ await signup.get('login').onclick();assert.equal(api(signup,'signUp').length,1);
+ assert.equal(api(signup,'signUp')[0][1].options.emailRedirectTo,signup.origin);
+ assert.equal(signup.get('password').value,'');
+ assert.equal(signup.get('workspace').hidden,true);
+ assert.equal(signup.get('resendSignup').disabled,true);
+ signup.advance(61000);assert.equal(signup.get('resendSignup').disabled,false);
+ console.log('PASS: registration requires confirmation; no workspace or password retention');
+ const auth=await setup();
+ assert.equal(auth.get('settingsEmail').textContent,'old@example.test');
+ assert.equal(auth.get('settingsEmailState').textContent,'Verificado');
+ assert.equal(auth.get('settingsNewEmail').disabled,false);
+ auth.get('settingsNewEmail').value='wrong';await submit(auth);
+ auth.get('settingsNewEmail').value='OLD@example.test';await submit(auth);
+ assert.equal(api(auth,'updateUser').length,0);
+ auth.get('settingsNewEmail').value='new@example.test';await submit(auth);
+ const update=api(auth,'updateUser')[0];assert.equal(update[1].email,'new@example.test');
+ assert.equal(update[2].emailRedirectTo,auth.origin);
+ assert.equal(auth.get('settingsEmail').textContent,'old@example.test');
+ assert.equal(auth.get('settingsEmailPending').hidden,false);
+ assert.equal(auth.get('settingsPendingEmail').textContent,'new@example.test');
+ assert.equal(auth.get('settingsNewEmail').value,'');
+ await auth.get('settingsResendEmail').onclick();assert.equal(api(auth,'resend').length,0);
+ auth.advance(61000);assert.equal(auth.get('settingsResendEmail').disabled,false);
+ auth.get('settingsNewEmail').value='untrusted@example.test';await auth.get('settingsResendEmail').onclick();
+ const resend=api(auth,'resend')[0][1];assert.equal(resend.type,'email_change');assert.equal(resend.email,'new@example.test');
+ auth.confirmEmail('new@example.test');await auth.emit('USER_UPDATED');
+ assert.equal(auth.get('settingsEmail').textContent,'new@example.test');
+ assert.equal(auth.get('settingsEmailPending').hidden,true);
+ await auth.get('settingsPassword').onclick();
+ assert.equal(api(auth,'resetPasswordForEmail')[0][1],'new@example.test');
+ await auth.get('accountToggle').onclick();
+ assert(auth.reloaded());assert.equal(auth.get('settingsNewEmail').disabled,true);
+ console.log('PASS: validated change, retained old address, trusted pending resend, confirmation refresh and logout');
+ const denied=await setup({allowed:false});assert.equal(denied.get('workspace').hidden,true);await submit(denied);assert.equal(api(denied,'updateUser').length,0);
+ console.log('PASS: unlicensed users cannot enter grading workspace');
+ console.log('5 account-flow suites passed (mocked Auth, no real mail)');
+})().catch(err=>{console.error(err);process.exitCode=1;});

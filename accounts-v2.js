@@ -1,12 +1,91 @@
 (()=>{'use strict';const el=id=>document.getElementById(id),cfg=window.PMQ_CONFIG||{},pagesHost=location.hostname.endsWith('.github.io'),configured=!pagesHost&&!!(cfg.url||cfg.anonKey),live=!pagesHost&&!!(cfg.url&&cfg.anonKey&&window.supabase),client=live?supabase.createClient(cfg.url,cfg.anonKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}}):null;
 let signup=false,recovery=false,current=null,session=null,revision=0,mfaFactor=null,userPage=1,dataPage=1;
 const status=t=>el('accountStatus').textContent=t,adminStatus=t=>el('adminStatus').textContent=t;
+const redirectTo=location.origin+location.pathname;
+const normalizeEmail=v=>String(v??'').trim();
+const sameEmail=(a,b)=>normalizeEmail(a).toLowerCase()===normalizeEmail(b).toLowerCase();
+const validEmail=(v,input)=>v.length>0&&v.length<=254&&input.checkValidity()&&/^[^\s@]+@[^\s@]+$/.test(v);
+let emailViewUser=null,emailBusy=false,emailCooldown=0,signupMailBusy=false,signupCooldown=0;
+const emailStatus=t=>el('emailSettingsStatus').textContent=t;
+function pendingEmail(u){const v=normalizeEmail(u?.new_email);return v&&!sameEmail(v,u?.email)?v:'';}
+function emailButtons(){
+ const active=!!(live&&emailViewUser?.email_confirmed_at&&emailViewUser?.id===session?.user?.id);
+ const waiting=emailBusy||Date.now()<emailCooldown;
+ el('settingsNewEmail').disabled=!active||waiting;
+ el('settingsSendEmail').disabled=!active||waiting;
+ el('settingsResendEmail').disabled=!active||waiting||!pendingEmail(emailViewUser);
+ el('resendSignup').disabled=!live||recovery||signupMailBusy||Date.now()<signupCooldown;
+}
+function renderEmail(u){
+ const prior=emailViewUser;
+ if(prior?.id!==u?.id){emailStatus('');el('settingsNewEmail').value='';}
+ else if(prior?.email&&u?.email&&!sameEmail(prior.email,u.email)){el('settingsNewEmail').value='';emailStatus('El correo de tu cuenta se ha actualizado y verificado.');}
+ emailViewUser=u??null;
+ const verified=!!(live&&u?.email_confirmed_at),pending=verified?pendingEmail(u):'';
+ el('settingsEmail').textContent=u?.email||'Sin cuenta · beta';
+ el('settingsEmailState').textContent=verified?'Verificado':u?'Sin verificar':'No disponible en beta';
+ el('settingsEmailState').classList.toggle('verified',verified);
+ el('emailSettingsHint').textContent=verified?'El correo actual seguirá siendo válido hasta completar la confirmación de seguridad. Revisa tanto el buzón actual como el nuevo.':u?'Confirma primero tu correo de registro.':'Disponible cuando activemos las cuentas. En la beta no se registran correos reales ni se envían mensajes.';
+ el('settingsEmailPending').hidden=!pending;
+ el('settingsPendingEmail').textContent=pending;
+ emailButtons();
+}
+function coolDown(kind){
+ if(kind==='signup')signupCooldown=Date.now()+60000;else emailCooldown=Date.now()+60000;
+ setTimeout(emailButtons,60050);
+}
+async function accountEmailAction(resend){
+ if(!live||!session?.user?.id||emailBusy||Date.now()<emailCooldown)return;
+ const actor=session.user.id,field=el('settingsNewEmail'),requested=normalizeEmail(field.value);
+ if(!resend&&!validEmail(requested,field)){emailStatus('Introduce un correo electrónico válido.');return;}
+ emailBusy=true;emailButtons();
+ try{
+  // Resolve the current account and its pending address from Auth, not user editable metadata.
+  const {data:{user},error}=await client.auth.getUser();
+  if(error||!user?.email_confirmed_at||user.id!==actor||session?.user?.id!==actor){emailStatus('Verifica tu sesión y el correo actual antes de continuar.');return;}
+  if(resend){
+   const next=pendingEmail(user);
+   if(!next){renderEmail(user);emailStatus('No hay ningún cambio pendiente de confirmación.');return;}
+   const {error:sendError}=await client.auth.resend({type:'email_change',email:next,options:{emailRedirectTo:redirectTo}});
+   if(sendError)throw sendError;
+   if(session?.user?.id!==actor)return;
+   renderEmail(user);emailStatus('Confirmación solicitada de nuevo. Revisa ambos buzones y la carpeta de spam.');
+  }else{
+   if(sameEmail(requested,user.email)){emailStatus('Ese correo ya es el de tu cuenta.');return;}
+   if(sameEmail(requested,pendingEmail(user))){renderEmail(user);emailStatus('El cambio ya está pendiente. Usa Reenviar enlace si lo necesitas.');return;}
+   const {data,error:updateError}=await client.auth.updateUser({email:requested},{emailRedirectTo:redirectTo});
+   if(updateError)throw updateError;
+   if(session?.user?.id!==actor)return;
+   if(data?.user?.id===actor)renderEmail(data.user);
+   field.value='';
+   if(data?.user?.email&&sameEmail(data.user.email,requested)&&data.user.email_confirmed_at){emailStatus('El servicio informa de que el correo ya se ha actualizado.');}
+   else{emailStatus('Solicitud registrada. Revisa el correo actual y el nuevo para confirmar el cambio. Podrás reenviar el enlace en un minuto.');}
+  }
+  coolDown('email');
+ }catch{if(session?.user?.id===actor){emailStatus('No se pudo solicitar la confirmación. Comprueba el correo y vuelve a intentarlo más tarde.');coolDown('email');}}
+ finally{emailBusy=false;emailButtons();}
+}
+el('settingsEmailForm').onsubmit=e=>{e.preventDefault();return accountEmailAction(false);};
+el('settingsResendEmail').onclick=()=>accountEmailAction(true);
+el('resendSignup').onclick=async()=>{
+ if(!live||recovery||signupMailBusy||Date.now()<signupCooldown)return;
+ const field=el('email'),email=normalizeEmail(field.value);
+ if(!validEmail(email,field)){status('Introduce el correo con el que te registraste.');return;}
+ signupMailBusy=true;emailButtons();coolDown('signup');
+ try{
+  await client.auth.resend({type:'signup',email,options:{emailRedirectTo:redirectTo}});
+  // Generic response prevents disclosing whether an account exists.
+  status('Si tienes un registro pendiente y el envío está disponible, recibirás un enlace de confirmación. Revisa también el spam.');
+ }catch{status('Si tienes un registro pendiente y el envío está disponible, recibirás un enlace de confirmación. Revisa también el spam.');}
+ finally{signupMailBusy=false;emailButtons();}
+};
+
 const plans=[{code:'individual',seats:1,price_cents:19600,months:12},{code:'group',seats:6,price_cents:60000,months:null},{code:'entity',seats:100,price_cents:300000,months:null}],labels={individual:'Individual',group:'Grupo',entity:'Entidad'};
 const money=n=>(n/100).toLocaleString('es-ES',{style:'currency',currency:'EUR'}),date=t=>t?new Date(t).toLocaleDateString('es-ES'):'—';
 function node(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;}
 function screen(mode){el('account').hidden=mode==='work';el('workspace').hidden=mode!=='work';el('topbar').hidden=mode!=='work';el('plan').hidden=mode!=='plan';el('authControls').hidden=mode!=='auth';el('welcome').hidden=mode!=='auth';el('demo').hidden=configured||mode!=='auth';el('demoArea').hidden=configured||mode!=='auth';el('logout').hidden=true;}
 function clearAdmin(){el('adminTab').hidden=true;el('adminPanel').hidden=true;el('adminContent').hidden=true;el('adminMfa').hidden=false;for(const id of ['adminUsers','adminLicenses','adminPayments','adminUser','adminLicense','adminPayment'])el(id).replaceChildren();el('mfaChallenge').hidden=true;el('mfaSecret').textContent='';el('mfaQr').removeAttribute('src');el('mfaCode').value='';mfaFactor=null;}
-function form(isSignup){clearAdmin();signup=isSignup;screen('auth');el('nameField').hidden=!signup;el('welcome').querySelector('h2').textContent=signup?'Crea tu cuenta':'Inicia sesión';el('login').textContent=signup?'Crear mi cuenta':'Iniciar sesión';el('register').hidden=signup;el('backLogin').hidden=!signup;el('reset').hidden=signup;el('password').autocomplete=signup?'new-password':'current-password';status(live?'':configured?'Servicio de cuentas no disponible.':'Beta gratuita sin cuentas reales. No introduzcas contraseñas reales.');}
+function form(isSignup){clearAdmin();signup=isSignup;screen('auth');el('nameField').hidden=!signup;el('welcome').querySelector('h2').textContent=signup?'Crea tu cuenta':'Inicia sesión';el('login').textContent=signup?'Crear mi cuenta':'Iniciar sesión';el('register').hidden=signup;el('backLogin').hidden=!signup;el('reset').hidden=signup||recovery;el('login').hidden=recovery;el('register').hidden=signup||recovery;el('backLogin').hidden=!signup||recovery;el('resendSignup').hidden=recovery;el('changePassword').hidden=!recovery;el('password').autocomplete=signup||recovery?'new-password':'current-password';emailButtons();status(live?'':configured?'Servicio de cuentas no disponible.':'Beta gratuita sin cuentas reales. No introduzcas contraseñas reales.');}
 function displayPlans(target,state){const host=el(target);host.replaceChildren();const paymentTarget=target==='loginPlans'?'loginPayment':'workspacePayment';for(const p of (state?.plans??plans).slice().sort((a,b)=>['individual','group','entity'].indexOf(a.code)-['individual','group','entity'].indexOf(b.code))){
  const s=node('section'),h=node('h3',labels[p.code]??p.code),price=node('p',money(p.price_cents)+(p.months===12?' / año':'')),desc=node('p',p.seats+' '+(p.seats===1?'profesor':'profesores'));price.className='price';desc.className='muted';s.append(h,price,desc);
  if(p.code==='individual'){s.classList.add('plan-individual');const b=node('button','Elegir plan individual');b.type='button';b.onclick=()=>paymentForm(paymentTarget,state,true);s.append(b);}else{s.classList.add('plan-coming');const soon=node('span','Pronto disponible…');soon.className='coming-label';s.append(soon);s.setAttribute('aria-disabled','true');}
@@ -23,18 +102,18 @@ function paymentForm(target,state,open=false){const host=el(target);host.replace
  for(const [id,label] of options){const b=node('button');b.type='button';b.setAttribute('aria-pressed','false');b.append(node('span',label),node('span','›'));b.onclick=()=>choose(id);buttons.push([id,b]);choice.append(b);}
  form.append(head,detail,choice,msg,actions);host.append(form);for(const q of state?.payments??[])if(q.plan==='individual')host.append(node('p',labels[q.plan]+' · '+q.method+' · '+({pending:'Pendiente',confirmed:'Confirmado',rejected:'Rechazado'}[q.state])+' · '+q.id));host.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'nearest'});
 }
-function work(s,a){screen('work');const u=s?.user,email=u?.email||'',name=u?.user_metadata?.full_name||email.split('@')[0]||'Profesor';el('userLabel').textContent=u?name.split(' ')[0]:'Mi cuenta';el('menuName').textContent=name;el('menuEmail').textContent=email||'Acceso beta';el('avatar').textContent=name[0].toUpperCase();el('settingsEmail').textContent=email||'Sin cuenta · beta';el('settingsPassword').disabled=!u;el('planState').textContent=a?.pro?'Pro activo':'Beta gratuita';el('planDescription').textContent=a?.pro?'Acceso autorizado por el servidor. '+(a.licenses??[]).map(x=>labels[x.pg_licenses?.plan]+' · hasta '+date(x.pg_licenses?.valid_until)).join(' · '):'Durante la beta puedes crear y corregir exámenes sin realizar ningún pago.';el('adminTab').hidden=!a?.admin;if(!a?.admin){const wasAdmin=!el('adminPanel').hidden;clearAdmin();if(wasAdmin)el('homeTab').click();}displayPlans('subscriptionPlans',a);paymentForm('workspacePayment',a);el('settingsPassword').onclick=async()=>{if(!client||!email)return;const {error}=await client.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});el('settingsStatus').textContent=error?'No se pudo enviar la solicitud.':'Consulta tu correo para restablecer la contraseña.';};}
+function work(s,a){screen('work');const u=s?.user,email=u?.email||'',name=u?.user_metadata?.full_name||email.split('@')[0]||'Profesor';el('userLabel').textContent=u?name.split(' ')[0]:'Mi cuenta';el('menuName').textContent=name;el('menuEmail').textContent=email||'Acceso beta';el('avatar').textContent=name[0].toUpperCase();renderEmail(u);el('settingsPassword').disabled=!u?.email_confirmed_at;el('planState').textContent=a?.pro?'Pro activo':'Beta gratuita';el('planDescription').textContent=a?.pro?'Acceso autorizado por el servidor. '+(a.licenses??[]).map(x=>labels[x.pg_licenses?.plan]+' · hasta '+date(x.pg_licenses?.valid_until)).join(' · '):'Durante la beta puedes crear y corregir exámenes sin realizar ningún pago.';el('adminTab').hidden=!a?.admin;if(!a?.admin){const wasAdmin=!el('adminPanel').hidden;clearAdmin();if(wasAdmin)el('homeTab').click();}displayPlans('subscriptionPlans',a);paymentForm('workspacePayment',a);el('settingsPassword').onclick=async()=>{const address=session?.user?.email;if(!client||!address||!session.user.email_confirmed_at)return;const button=el('settingsPassword');button.disabled=true;try{const {error}=await client.auth.resetPasswordForEmail(address,{redirectTo});el('settingsStatus').textContent=error?'No se pudo enviar la solicitud.':'Consulta tu correo para restablecer la contraseña.';}catch{el('settingsStatus').textContent='No se pudo enviar la solicitud.';}finally{button.disabled=!session?.user?.email_confirmed_at;}};}
 function planScreen(a){screen('plan');displayPlans('loginPlans',a);paymentForm('loginPayment',a);el('free').hidden=!!configured;el('planLogout').hidden=!session;el('accessMessage').textContent=a?.commercial?.enabled?'Solicita una factura o instrucciones.':'Los cobros están desactivados.';}
 el('register').onclick=()=>form(true);el('backLogin').onclick=()=>form(false);el('demo').onclick=()=>{planScreen(null);status('Prueba gratuita sin cuenta real.');};el('free').onclick=()=>{if(!configured){sessionStorage.setItem('pmq_demo','1');work(null,null);}};
-async function logout(){++revision;current=session=null;clearAdmin();if(live)await client.auth.signOut();sessionStorage.removeItem('pmq_demo');location.reload();}
+async function logout(){++revision;current=session=null;renderEmail(null);clearAdmin();if(live)await client.auth.signOut();sessionStorage.removeItem('pmq_demo');location.reload();}
 el('accountToggle').onclick=logout;el('planLogout').onclick=logout;
 form(false);displayPlans('loginPlans',null);displayPlans('subscriptionPlans',null);paymentForm('workspacePayment',null);
 if(!live){for(const id of ['email','password','fullName','login','register','reset'])el(id).disabled=true;el('login').onclick=()=>status('Las cuentas reales requieren configurar el servicio privado.');el('reset').onclick=()=>status('Recuperación aún no disponible.');if(!configured&&sessionStorage.getItem('pmq_demo')==='1')work(null,null);return;}
 async function call(action,data={}){const {data:r,error}=await client.functions.invoke('pmq-account',{body:{action,...data}});if(error){let message='Operación no disponible. Comprueba tu sesión y permisos.';try{message=(await error.context?.json())?.error||message;}catch{}throw Error(message);}return r;}
-async function refresh(){if(recovery)return;const tick=++revision;const {data:{session:s}}=await client.auth.getSession();if(tick!==revision)return;session=s;if(!s){current=null;form(false);return;}try{const a=await call('status');if(tick!==revision)return;current=a;if(a.allowed)work(s,a);else{clearAdmin();planScreen(a);status('Accede mediante una licencia autorizada.');}}catch{if(tick!==revision)return;current=null;clearAdmin();planScreen(null);status('No se pudo verificar el acceso con el servidor. No se ha concedido acceso.');}}
-el('login').onclick=async()=>{const email=el('email').value.trim(),password=el('password').value;if(!email||password.length<8){status('Introduce un correo y una contraseña de al menos 8 caracteres.');return;}const r=signup?await client.auth.signUp({email,password,options:{data:{full_name:el('fullName').value},emailRedirectTo:location.origin+location.pathname}}):await client.auth.signInWithPassword({email,password});if(r.error)status('No se pudo autenticar la cuenta.');else if(r.data.session)await refresh();else status('Confirma tu correo para continuar.');};
-el('reset').onclick=async()=>{await client.auth.resetPasswordForEmail(el('email').value,{redirectTo:location.origin+location.pathname});status('Si existe una cuenta, recibirás instrucciones en tu correo.');};
-el('changePassword').onclick=async()=>{const {error}=await client.auth.updateUser({password:el('password').value});if(error)status('No se pudo cambiar la contraseña.');else{recovery=false;el('changePassword').hidden=true;await refresh();}};
+async function refresh(){if(recovery)return;const tick=++revision;try{const {data:{session:s}}=await client.auth.getSession();if(tick!==revision)return;session=s;if(!s){current=null;renderEmail(null);form(false);return;}const {data:{user},error}=await client.auth.getUser();if(tick!==revision)return;if(error||!user||user.id!==s.user.id)throw Error('Sesión no verificada');session={...s,user};if(!user.email_confirmed_at){current=null;renderEmail(null);form(false);el('email').value=user.email||'';status('Confirma tu correo para continuar.');return;}const a=await call('status');if(tick!==revision)return;current=a;if(a.allowed)work(session,a);else{renderEmail(null);clearAdmin();planScreen(a);status('Accede mediante una licencia autorizada.');}}catch{if(tick!==revision)return;current=null;renderEmail(null);clearAdmin();planScreen(null);status('No se pudo verificar el acceso con el servidor. No se ha concedido acceso.');}}
+el('login').onclick=async()=>{const field=el('email'),email=normalizeEmail(field.value),password=el('password').value,button=el('login');if(recovery||button.disabled)return;if(!validEmail(email,field)||password.length<8){status('Introduce un correo válido y una contraseña de al menos 8 caracteres.');return;}button.disabled=true;try{const r=signup?await client.auth.signUp({email,password,options:{data:{full_name:el('fullName').value},emailRedirectTo:redirectTo}}):await client.auth.signInWithPassword({email,password});if(r.error){status('No se pudo autenticar la cuenta. Si falta verificar tu correo, puedes reenviar el enlace.');}else if(r.data.session)await refresh();else{el('password').value='';coolDown('signup');emailButtons();status('Si tu registro es válido, recibirás un enlace para confirmar tu correo. Revisa también el spam.');}}catch{status('No se pudo conectar con el servicio de cuentas.');}finally{button.disabled=false;}};
+el('reset').onclick=async()=>{const field=el('email'),email=normalizeEmail(field.value);if(!validEmail(email,field)){status('Introduce tu correo electrónico.');return;}try{await client.auth.resetPasswordForEmail(email,{redirectTo});}catch{}status('Si existe una cuenta y el envío está disponible, recibirás instrucciones en tu correo.');};
+el('changePassword').onclick=async()=>{if(!recovery)return;const password=el('password').value;if(password.length<8){status('Introduce una contraseña de al menos 8 caracteres.');return;}try{const {error}=await client.auth.updateUser({password});if(error)throw error;el('password').value='';recovery=false;form(false);await refresh();}catch{status('No se pudo cambiar la contraseña.');}};
 client.auth.onAuthStateChange(event=>{if(event==='PASSWORD_RECOVERY'){recovery=true;form(false);el('changePassword').hidden=false;status('Introduce tu nueva contraseña.');}else setTimeout(refresh,0);});
 function table(target,headers,rows){const t=node('table'),h=t.createTHead().insertRow();for(const x of headers)h.append(node('th',x));const b=t.createTBody();for(const row of rows){const tr=b.insertRow();for(const v of row)tr.insertCell().textContent=v??'—';}el(target).replaceChildren(t);}
 function select(target,list,label){const s=el(target),prev=s.value;s.replaceChildren(new Option('Selecciona…',''));for(const item of list)s.add(new Option(label(item),item.id));if([...s.options].some(o=>o.value===prev))s.value=prev;}
