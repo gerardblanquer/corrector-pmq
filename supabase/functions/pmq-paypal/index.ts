@@ -135,6 +135,7 @@ Deno.serve(async req=>{
     const raw=await req.text();if(raw.length>8192)return json({error:"Solicitud demasiado grande"},413);
     const body=JSON.parse(raw);
     if(body.action==="start"){
+      return json({error:"El pago único de acceso vitalicio aún no está habilitado."},503);
       if(!["paypal","card"].includes(body.choice)||typeof body.terms_version!=="string"||body.terms_version.length>200)return json({error:"Solicitud no válida"},400);
       return json(await start(db,user.id,body));
     }

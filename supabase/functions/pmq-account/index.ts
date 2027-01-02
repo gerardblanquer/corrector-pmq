@@ -24,12 +24,31 @@ Deno.serve(async req=>{
     const production=deployment==="production"&&/^[a-z0-9]{20}$/.test(projectRef||"")&&projectRef!=="amvjjuebhcwojiqxxdwv"&&url==="https://"+projectRef+".supabase.co"&&!new URL(origin).hostname.includes("staging");
     const staging=deployment==="staging";
     if(!staging&&!production)return json({error:"Environment not configured"},503);
-    const trialEnabled=staging||production;
+    // Staging is a no-payment test. Production trials remain closed until provider-verified card setup is implemented.
+    const trialEnabled=staging;
+    const inviteSecret=Deno.env.get("PG_INVITE_CODE")||"";
+    const inviteEnabled=production&&inviteSecret.length>=8;
+    async function hasLicense(){if(admin)return true;const {data,error}=await db.from("pg_seats").select("pg_licenses!inner(id,valid_until,revoked_at)").eq("user_id",user.id).is("revoked_at",null).is("pg_licenses.revoked_at",null).gt("pg_licenses.valid_until",new Date().toISOString()).limit(1);assert(error);return !!data?.length;}
+    if(action==="redeem_invite"){
+      if(!inviteEnabled)return json({error:"Código de invitación aún no disponible."},403);
+      const supplied=typeof body.code==="string"&&body.code.length<=128?body.code:"";
+      const dig=async(v:string)=>new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v)));
+      const [a,b]=await Promise.all([dig(supplied),dig(inviteSecret)]);let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];
+      const {data,error}=await db.rpc("pg_redeem_invite",{actor:user.id,code_matches:diff===0});
+      if(error||!data?.ok)return json({error:"Código no válido, agotado o no disponible para esta cuenta."},403);
+      return json({ok:true});
+    }
+    if(action==="reserve_generation"){
+      if(!trialEnabled&&!await hasLicense())return json({error:"Se necesita una licencia activa o una prueba con tarjeta verificada."},403);
+      if(!uuid.test(String(body.batch_id))||!Number.isInteger(body.pages)||body.pages<1||body.pages>10000)return json({error:"Lote no válido"},400);
+      const {data,error}=await db.rpc("pg_generation_reserve",{actor:user.id,batch:body.batch_id,sheets:body.pages});
+      if(error||!data)return json({error:"No se pudo reservar el lote de generación"},503);return json(data);
+    }
     const mode=production?"live":"sandbox",prefix=production?"PAYPAL_LIVE_":"PAYPAL_",settingsColumn=production?"live_enabled":"sandbox_enabled";
     const liveTerms=Deno.env.get("PG_LIVE_TERMS_VERSION")||"";
     const checkoutReady=Deno.env.get("PG_PAYPAL_ENABLED")==="true"&&Deno.env.get("PG_PAYPAL_MODE")===mode&&!!Deno.env.get("PG_APP_URL")&&!!Deno.env.get(prefix+"CLIENT_ID")&&!!Deno.env.get(prefix+"CLIENT_SECRET")&&!!Deno.env.get(prefix+"MERCHANT_ID")&&!!Deno.env.get(prefix+"WEBHOOK_ID")&&(!production||(Deno.env.get("PG_LIVE_APPROVED")==="true"&&/^live-[a-zA-Z0-9._-]{3,100}$/.test(liveTerms)));
     if(action==="reserve_correction"){
-      if(!trialEnabled)return json({error:"Corrección no configurada en este entorno"},503);
+      if(!trialEnabled&&!await hasLicense())return json({error:"Se necesita una licencia activa o una prueba con tarjeta verificada."},403);
       if(!uuid.test(String(body.batch_id))||!Number.isInteger(body.pages)||body.pages<1||body.pages>10000)return json({error:"Lote no válido"},400);
       const {data,error}=await db.rpc("pg_trial_reserve",{actor:user.id,batch:body.batch_id,sheets:body.pages});
       if(error||!data)return json({error:"No se pudo reservar el lote de corrección"},503);
@@ -41,8 +60,8 @@ Deno.serve(async req=>{
       const {data:plans,error:pe}=await db.from("pg_plans").select("code,seats,price_cents,months,approved");assert(pe);
       const {data:payments,error:payErr}=await db.from("pg_payments").select("id,plan,method,state,created_at").eq("user_id",user.id).order("created_at",{ascending:false}).limit(25);assert(payErr);
       const beta=staging&&Deno.env.get("PG_BETA_ENABLED")==="true";
-      let trial={enabled:false,remaining:0,limit:30};
-      if(trialEnabled){const {data:usage,error:ue}=await db.from("pg_trial_usage").select("used").eq("user_id",user.id).maybeSingle();assert(ue);trial={enabled:true,remaining:30-(usage?.used??0),limit:30};}
+      let trial={enabled:false,remaining:0,limit:30,generatedRemaining:0,cardRequired:production};
+      if(trialEnabled){const {data:usage,error:ue}=await db.from("pg_trial_usage").select("used").eq("user_id",user.id).maybeSingle();assert(ue);const {data:g,error:ge}=await db.from("pg_generation_usage").select("used").eq("user_id",user.id).maybeSingle();assert(ge);trial={enabled:true,remaining:30-(usage?.used??0),limit:30,generatedRemaining:30-(g?.used??0),cardRequired:false};}
       let checkout={enabled:false,ready:false,mode,latest:null as unknown};
       if(checkoutReady){
         const {data:settings,error:se}=await db.from("pg_paypal_settings").select(settingsColumn).eq("singleton",true).maybeSingle();
@@ -51,9 +70,10 @@ Deno.serve(async req=>{
           if(!oe)checkout={enabled:!!(settings as Record<string,unknown>)[settingsColumn]&&(!production||commercial?.terms_version===liveTerms),ready:true,mode,latest:orders?.[0]??null};
         }
       }
-      return json({allowed:!!admin||!!seats?.length||beta||trial.enabled,admin:!!admin,pro:!!admin||!!seats?.length,beta,trial,licenses:seats??[],commercial,plans,payments,checkout});
+      checkout.enabled=false;return json({inviteEnabled,offer:"lifetime",allowed:!!admin||!!seats?.length||beta||trial.enabled,admin:!!admin,pro:!!admin||!!seats?.length,beta,trial,licenses:seats??[],commercial,plans,payments,checkout});
     }
     if(action==="request_payment"){
+      return json({error:"El pago único de acceso vitalicio aún no está habilitado."},503);
       if(checkoutReady||production)return json({error:"Usa el checkout autorizado."},409);
       const {data,error}=await db.rpc("pg_act",{actor:user.id,operation:action,args:{plan:body.plan,method:body.method,terms_version:body.terms_version}});
       if(error)return json({error:"Solicitud no disponible o ya pendiente."},400);

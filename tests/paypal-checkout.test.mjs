@@ -81,6 +81,12 @@ await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(cod
 assert(handler);
 const req=async (body,token='u1',extra={})=>{const res=await handler(new Request(origin+'/functions/v1/pmq-paypal',{method:'POST',headers:{origin,authorization:'Bearer '+token,'content-type':'application/json',...extra},body:JSON.stringify(body)}));return {status:res.status,data:await res.json()};};
 const wh=async (event,sig='VALID')=>{const res=await handler(new Request(origin+'/functions/v1/pmq-paypal/webhook',{method:'POST',headers:{'content-type':'application/json','paypal-auth-algo':'SHA256withRSA','paypal-cert-url':'https://'+certHost+'/v1/notifications/certs/TEST','paypal-transmission-id':'transmission-id','paypal-transmission-sig':sig,'paypal-transmission-time':'2027-01-02T00:00:00Z'},body:JSON.stringify({id:'EVENTID',...event})}));return res.status;};
+// Assert the deployed handler refuses every obsolete annual checkout. Historical
+// settlement regression below uses a synthetic, in-memory-only legacy handler.
+assert.equal((await req({action:'start',choice:'card',terms_version:terms})).status,503);
+assert.equal(createCalls,0);console.log('PASS: new annual purchases locked in this release');
+const guard='return json({error:"El pago único de acceso vitalicio aún no está habilitado."},503);';
+assert(code.includes(guard));await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(code.replace(guard,''))).toString('base64'));
 try{
  assert.equal((await req({action:'start',choice:'card',terms_version:terms},'bad')).status,401);
  assert.equal((await req({action:'start',choice:'card',terms_version:'wrong'})).status,503);
