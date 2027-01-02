@@ -25,7 +25,11 @@ Deno.serve(async req=>{
     const staging=deployment==="staging";
     if(!staging&&!production)return json({error:"Environment not configured"},503);
     // Staging is a no-payment test. Production trials remain closed until provider-verified card setup is implemented.
-    const trialEnabled=staging;
+    const stripeReady=staging&&url==="https://amvjjuebhcwojiqxxdwv.supabase.co"&&(Deno.env.get("STRIPE_TEST_SECRET_KEY")||"").startsWith("sk_test_")&&/^price_[A-Za-z0-9]+$/.test(Deno.env.get("STRIPE_TEST_PRICE_ID")||"")&&(Deno.env.get("STRIPE_TEST_WEBHOOK_SECRET")||"").startsWith("whsec_");
+    let stripeRows:any[]=[];
+    if(staging){const {data,error}=await db.from("pg_stripe_attempts").select("kind,state,session_id,paid_until").eq("user_id",user.id);assert(error);stripeRows=data??[];}
+    const stripeVerified=stripeRows.some(r=>r.kind==="setup"&&r.state==="verified");
+    const trialEnabled=staging&&(!stripeReady||stripeVerified);
     const inviteSecret=Deno.env.get("PG_INVITE_CODE")||"";
     const inviteEnabled=production&&inviteSecret.length>=8;
     async function hasLicense(){if(admin)return true;const {data,error}=await db.from("pg_seats").select("pg_licenses!inner(id,valid_until,revoked_at)").eq("user_id",user.id).is("revoked_at",null).is("pg_licenses.revoked_at",null).gt("pg_licenses.valid_until",new Date().toISOString()).limit(1);assert(error);return !!data?.length;}
@@ -59,8 +63,8 @@ Deno.serve(async req=>{
       const {data:commercial,error:ce}=await db.from("pg_commercial").select("enabled,terms_version").eq("singleton",true).single();assert(ce);
       const {data:plans,error:pe}=await db.from("pg_plans").select("code,seats,price_cents,months,approved");assert(pe);
       const {data:payments,error:payErr}=await db.from("pg_payments").select("id,plan,method,state,created_at").eq("user_id",user.id).order("created_at",{ascending:false}).limit(25);assert(payErr);
-      const beta=staging&&Deno.env.get("PG_BETA_ENABLED")==="true";
-      let trial={enabled:false,remaining:0,limit:30,generatedRemaining:0,cardRequired:production};
+      const beta=staging&&!stripeReady&&Deno.env.get("PG_BETA_ENABLED")==="true";
+      let trial={enabled:false,remaining:0,limit:30,generatedRemaining:0,cardRequired:production||stripeReady};
       if(trialEnabled){const {data:usage,error:ue}=await db.from("pg_trial_usage").select("used").eq("user_id",user.id).maybeSingle();assert(ue);const {data:g,error:ge}=await db.from("pg_generation_usage").select("used").eq("user_id",user.id).maybeSingle();assert(ge);trial={enabled:true,remaining:30-(usage?.used??0),limit:30,generatedRemaining:30-(g?.used??0),cardRequired:false};}
       let checkout={enabled:false,ready:false,mode,lifetime:false,latest:null as unknown};
       if(checkoutReady){
@@ -70,10 +74,10 @@ Deno.serve(async req=>{
           if(!oe){const individual=plans?.find(p=>p.code==="individual");const lifetime=individual?.months===null&&(production?/^live-lifetime-[a-zA-Z0-9._-]{1,100}$/:/^sandbox-lifetime-[a-zA-Z0-9._-]{1,100}$/).test(commercial?.terms_version??"");checkout={enabled:lifetime&&!!individual?.approved&&!!commercial?.enabled&&!!(settings as Record<string,unknown>)[settingsColumn]&&(!production||commercial?.terms_version===liveTerms),ready:true,mode,lifetime,latest:orders?.[0]??null};}
         }
       }
-      return json({inviteEnabled,offer:"lifetime",allowed:!!admin||!!seats?.length||beta||trial.enabled,admin:!!admin,pro:!!admin||!!seats?.length,beta,trial,licenses:seats??[],commercial,plans,payments,checkout});
+      return json({inviteEnabled,offer:"annual",stripe:{enabled:stripeReady,verified:stripeVerified,mode:"test",latest:stripeRows.find(r=>r.kind==="subscription")??null,setup:stripeRows.find(r=>r.kind==="setup")??null},allowed:!!admin||!!seats?.length||beta||trial.enabled,admin:!!admin,pro:!!admin||!!seats?.length,beta,trial,licenses:seats??[],commercial,plans,payments,checkout});
     }
     if(action==="request_payment"){
-      return json({error:"El pago único de acceso vitalicio aún no está habilitado."},503);
+      return json({error:"La suscripción anual aún no está habilitada."},503);
       if(checkoutReady||production)return json({error:"Usa el checkout autorizado."},409);
       const {data,error}=await db.rpc("pg_act",{actor:user.id,operation:action,args:{plan:body.plan,method:body.method,terms_version:body.terms_version}});
       if(error)return json({error:"Solicitud no disponible o ya pendiente."},400);

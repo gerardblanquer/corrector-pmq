@@ -34,7 +34,7 @@ async function setup({demo=false,verified=true,withSession=true,allowed=true,res
    signOut:async()=>{calls.push(['signOut']);user=null;},
    resetPasswordForEmail:async(email,options)=>{calls.push(['resetPasswordForEmail',email,options]);return{error:null};}
   },
-  functions:{invoke:async(name,options)=>{calls.push(['invoke',name,options]);if(options.body.action==='reserve_correction'){const pages=options.body.pages;const accepted=trial&&pages<=remaining;if(accepted)remaining-=pages;return{data:{allowed:accepted,pro:false,remaining},error:null};}if(name==='pmq-paypal')return{data:{state:'open',order_id:'TESTORDER',approval_url:'https://'+(serverMode==='live'?'www.paypal.com':'www.sandbox.paypal.com')+'/checkoutnow?token=TESTORDER'},error:null};return{data:{allowed,admin:false,pro:false,trial:{enabled:trial,remaining,limit:30},plans:checkout?[{code:'individual',price_cents:19600,months:12,seats:1,approved:true}]:[],checkout:{lifetime:true,enabled:checkout,mode:serverMode},commercial:{enabled:checkout,terms_version:legalVersion}},error:null};}}
+  functions:{invoke:async(name,options)=>{calls.push(['invoke',name,options]);if(options.body.action==='reserve_correction'){const pages=options.body.pages;const accepted=trial&&pages<=remaining;if(accepted)remaining-=pages;return{data:{allowed:accepted,pro:false,remaining},error:null};}if(name==='pmq-stripe')return{data:{state:'open',approval_url:'https://checkout.stripe.com/c/pay/cs_test_fixture'},error:null};if(name==='pmq-paypal')return{data:{state:'open',order_id:'TESTORDER',approval_url:'https://'+(serverMode==='live'?'www.paypal.com':'www.sandbox.paypal.com')+'/checkoutnow?token=TESTORDER'},error:null};return{data:{allowed,admin:false,pro:false,trial:{enabled:trial,remaining,limit:30},plans:checkout?[{code:'individual',price_cents:19600,months:12,seats:1,approved:true}]:[],offer:'annual',stripe:{enabled:checkout&&!production,mode:'test'},checkout:{lifetime:false,enabled:false,mode:serverMode},commercial:{enabled:checkout,terms_version:legalVersion}},error:null};}}
  };
  const hostname=demo?'gerardblanquer.github.io':'profgrader.example.test';
  const location={hostname,origin:'https://'+hostname,pathname:demo?'/corrector-pmq/':'/',reload(){reloaded=true;},assign(url){assigned=url;}};
@@ -55,7 +55,7 @@ const api=(t,name)=>t.calls.filter(c=>c[0]===name);
  assert.equal(demo.sdkCalls(),0,'github.io must not initialize a configured Auth SDK');
  demo.get('demo').onclick();
  demo.get('loginPlans').children[0].children.find(x=>x.textContent==='Elegir Advanced Pro').onclick();
- const demoPay=demo.get('loginPayment').children[0].children.find(x=>x.className==='checkout-actions').children.find(x=>x.textContent==='Checkout no disponible todavía');
+ const demoPay=demo.get('loginPayment').children[0].children.find(x=>x.textContent==='Checkout no disponible');
  assert.equal(demoPay.disabled,true);await demoPay.onclick();
  demo.get('free').onclick();
  assert.equal(demo.get('settingsNewEmail').disabled,true);
@@ -113,14 +113,12 @@ const api=(t,name)=>t.calls.filter(c=>c[0]===name);
  console.log('PASS: unlicensed users cannot enter grading workspace');
  const pay=await setup({allowed:false,checkout:true});
  pay.get('loginPlans').children[0].children.find(x=>x.textContent==='Elegir Advanced Pro').onclick();
- const checkoutPanel=pay.get('loginPayment').children[0],choices=checkoutPanel.children.find(x=>x.className==='payment-choices'),actions=checkoutPanel.children.find(x=>x.className==='checkout-actions');
- const checkoutButton=actions.children.find(x=>x.textContent==='Continuar a PayPal Sandbox'),accept=actions.children[0].children[0];
- assert.equal(checkoutButton.disabled,false);await checkoutButton.onclick();
- assert.equal(pay.calls.filter(c=>c[0]==='invoke'&&c[1]==='pmq-paypal').length,0);
- choices.children[1].onclick();accept.checked=true;await checkoutButton.onclick();
- const req=pay.calls.find(c=>c[0]==='invoke'&&c[1]==='pmq-paypal');assert.equal(req[2].body.choice,'card');assert.equal(req[2].body.terms_version,'sandbox-test');
- assert.equal(pay.assigned(),'https://www.sandbox.paypal.com/checkoutnow?token=TESTORDER');
- console.log('PASS: checkout preview inert, staging card choice requires terms and redirects only to Sandbox');
+ const checkoutPanel=pay.get('loginPayment').children[0],checkoutButton=checkoutPanel.children.find(x=>x.textContent==='Continuar a Stripe'),accept=checkoutPanel.children[4].children[0];
+ assert.equal(checkoutButton.disabled,false);await checkoutButton.onclick();assert.equal(pay.calls.filter(c=>c[0]==='invoke'&&c[1]==='pmq-stripe').length,0);
+ accept.checked=true;await checkoutButton.onclick();await flush();
+ const req=pay.calls.find(c=>c[0]==='invoke'&&c[1]==='pmq-stripe');assert.equal(req[2].body.kind,'subscription');assert.equal(req[2].body.terms_version,'sandbox-test');
+ assert.equal(pay.assigned(),'https://checkout.stripe.com/c/pay/cs_test_fixture');
+ console.log('PASS: staging annual checkout requires terms and redirects to Stripe');
  const trial=await setup({trial:true});
  assert.equal(trial.get('trialUsage').hidden,false);assert(trial.get('trialUsage').textContent.includes('30 de 30'));
  await assert.rejects(trial.reserve(31,'batch-too-large'),/30 hojas gratuitas/);
@@ -130,18 +128,9 @@ const api=(t,name)=>t.calls.filter(c=>c[0]===name);
  console.log('PASS: staging trial checks server before processing and shows remaining sheets; demo remains offline');
  const livePay=await setup({allowed:false,checkout:true,production:true});
  livePay.get('loginPlans').children[0].children.find(x=>x.textContent==='Elegir Advanced Pro').onclick();
- const liveActions=livePay.get('loginPayment').children[0].children.find(x=>x.className==='checkout-actions');
- const liveButton=liveActions.children.find(x=>x.textContent==='Continuar al pago seguro');
- assert.equal(liveButton.disabled,false);await liveButton.onclick();
- assert.equal(livePay.calls.filter(c=>c[0]==='invoke'&&c[1]==='pmq-paypal').length,0);
- liveActions.children[0].children[0].checked=true;await liveButton.onclick();
- assert.equal(livePay.calls.find(c=>c[0]==='invoke'&&c[1]==='pmq-paypal')[2].body.choice,'card');
- assert.equal(livePay.assigned(),'https://www.paypal.com/checkoutnow?token=TESTORDER');
- for(const bad of [{production:true,serverMode:'sandbox'},{production:true,legalVersion:'live-other-v2'}]){
-  const blocked=await setup({allowed:false,checkout:true,...bad});blocked.get('loginPlans').children[0].children.find(x=>x.textContent==='Elegir Advanced Pro').onclick();
-  const a=blocked.get('loginPayment').children[0].children.find(x=>x.className==='checkout-actions');assert.equal(a.children.find(x=>x.textContent==='Checkout no disponible todavía').disabled,true);
- }
- console.log('PASS: live guest card flow only with matching environment and accepted legal version');
+ const liveButton=livePay.get('loginPayment').children[0].children.find(x=>x.textContent==='Checkout no disponible');
+ assert.equal(liveButton.disabled,true);assert.equal(livePay.calls.filter(c=>c[0]==='invoke'&&c[1]==='pmq-stripe').length,0);
+ console.log('PASS: production payments remain disabled');
  const guest=await setup({withSession:false,guestEnabled:true});
  assert.equal(guest.get('demo').hidden,false);assert.equal(guest.get('demo').textContent,'Continuar como invitado');
  guest.get('demo').onclick();assert.equal(guest.get('workspace').hidden,false);assert.equal(guest.get('adminTab').hidden,true);assert.equal(guest.get('guestSignup').hidden,false);
@@ -150,5 +139,5 @@ const api=(t,name)=>t.calls.filter(c=>c[0]===name);
  const noGuest=await setup({withSession:false,guestEnabled:false});assert.equal(noGuest.get('demo').hidden,true);
  await assert.rejects(noGuest.reserve(1,'guest-disabled'));
  console.log('PASS: optional local guest access, no account/checkout/administration permissions, switch to email registration');
- console.log('9 account/checkout/trial-flow suites passed (mocked Auth/PayPal, no real mail or payments)');
+ console.log('9 account/checkout/trial-flow suites passed (mocked Auth/Stripe, no real mail or payments)');
 })().catch(err=>{console.error(err);process.exitCode=1;});

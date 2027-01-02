@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {checkPrice,checkoutParams,checkSession,approvedUrl,invoiceEvidence,verifySignature} from '../supabase/functions/pmq-stripe/core.mjs';
+const price='price_fixture123',row={id:'fixture-attempt',kind:'subscription',subscription_id:'sub_fixture123',customer_id:'cus_fixture123',session_id:'cs_test_fixture123'};
+const p={id:price,livemode:false,active:true,currency:'eur',unit_amount:19600,type:'recurring',recurring:{interval:'year',interval_count:1,usage_type:'licensed'}};
+assert(checkPrice(p,price));for(const bad of [{livemode:true},{unit_amount:1},{currency:'sgd'},{recurring:{interval:'month'}}])assert.throws(()=>checkPrice({...p,...bad},price));
+const f=checkoutParams(row,price,'https://profgrader-staging-gerardblanquer.pages.dev/',{email:'test@example.invalid'});assert.equal(f.get('mode'),'subscription');assert.equal(f.get('line_items[0][price]'),price);
+const setup=checkoutParams({...row,kind:'setup'},price,'https://profgrader-staging-gerardblanquer.pages.dev/',{email:'test@example.invalid'});assert.equal(setup.get('mode'),'setup');assert(!setup.has('line_items[0][price]'));
+const session={id:row.session_id,livemode:false,mode:'subscription',client_reference_id:row.id,metadata:{attempt_id:row.id},url:'https://checkout.stripe.com/c/pay/cs_test_fixture123'};
+assert(checkSession(session,row));assert.throws(()=>checkSession({...session,client_reference_id:'other'},row));assert(approvedUrl(session));assert.throws(()=>approvedUrl({...session,url:'https://evil.example/c/pay/x'}));
+const end=Math.floor(Date.now()/1000)+86400*365,sub={id:row.subscription_id,customer:row.customer_id,metadata:{attempt_id:row.id},livemode:false,status:'active',current_period_end:end,latest_invoice:'in_fixture123',items:{data:[{price:{id:price},quantity:1}]}};
+const inv={id:sub.latest_invoice,subscription:sub.id,customer:sub.customer,livemode:false,status:'paid',paid:true,currency:'eur',amount_paid:19600,amount_due:19600,charge:'ch_fixture123',lines:{has_more:false,data:[{price:{id:price},quantity:1,amount:19600,proration:false,period:{end}}]}};
+const charge={id:inv.charge,livemode:false,paid:true,captured:true,status:'succeeded',amount:19600,currency:'eur',amount_refunded:0,disputed:false};
+assert.equal(invoiceEvidence(sub,inv,charge,price,row),new Date(end*1000).toISOString());
+assert.throws(()=>invoiceEvidence(sub,{...inv,paid:false},charge,price,row));assert.throws(()=>invoiceEvidence(sub,inv,{...charge,amount_refunded:100},price,row));assert.throws(()=>invoiceEvidence(sub,inv,{...charge,disputed:true},price,row));assert.throws(()=>invoiceEvidence({...sub,status:'past_due'},inv,charge,price,row));
+const body='{"test":true}',t=Math.floor(Date.now()/1000),secret='synthetic-key',k=await crypto.subtle.importKey('raw',new TextEncoder().encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);const hex=Buffer.from(await crypto.subtle.sign('HMAC',k,new TextEncoder().encode(t+'.'+body))).toString('hex');assert(await verifySignature(body,'t='+t+',v1='+hex,secret));assert(!await verifySignature(body+'x','t='+t+',v1='+hex,secret));assert(!await verifySignature(body,'t='+t+',v1='+hex,secret,Date.now()+600000));
+console.log('PASS annual price, setup without purchase, account binding, paid invoice, refund/dispute denial, signature and replay-window tests');
