@@ -1,3 +1,5 @@
+> **Oferta actual (2027-01-02):** Advanced Pro 196 EUR/año; invitaciones vitalicias gratuitas. Stripe Sandbox en preparación, cobros reales deshabilitados. Véase [STRIPE-STAGING.md](STRIPE-STAGING.md). Las descripciones anteriores del pago vitalicio son históricas.
+
 # ProfGrader
 La beta pública se mantiene en **https://gerardblanquer.github.io/corrector-pmq/**. No necesita cuenta, no acepta contraseñas reales y no cobra. Los archivos de estudiantes se procesan localmente en el navegador; nunca subir listas, exámenes, resultados, datos de cuentas ni secretos al repositorio.
 
